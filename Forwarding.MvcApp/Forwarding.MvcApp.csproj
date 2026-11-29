@@ -1390,6 +1390,7 @@
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWritePreparationService.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWriteSources.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWriteSet.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillDataValidator.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWriteValidator.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWriteSetBuilder.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWriteService.cs" />

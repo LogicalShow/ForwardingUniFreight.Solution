@@ -102,7 +102,7 @@ WHERE ID = @BillReviewId AND AIDocumentExtractionID = @DocumentReviewId AND Revi
   AND EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled');";
                             update.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = bill.BillReviewId;
                             update.Parameters.Add("@DocumentReviewId", SqlDbType.UniqueIdentifier).Value = extractionId;
-                            update.Parameters.Add("@Issues", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(bill.Issues);
+                            update.Parameters.Add("@Issues", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(GetInitialReviewIssues(bill));
                             update.Parameters.Add("@UserId", SqlDbType.Int).Value = actingUserId;
                             update.Parameters.Add("@UpdatedAt", SqlDbType.DateTime2).Value = DateTime.Now;
                             update.ExecuteNonQuery();
@@ -114,6 +114,14 @@ WHERE ID = @BillReviewId AND AIDocumentExtractionID = @DocumentReviewId AND Revi
                     return bills;
                 }
             }
+        }
+
+        private static List<ValidationIssue> GetInitialReviewIssues(BillReviewState bill)
+        {
+            var issues = new List<ValidationIssue>(bill.Issues);
+            if (bill.Bill != null)
+                issues.AddRange(new BillDataValidator().Validate(bill.Bill));
+            return issues;
         }
 
         private const string BillColumns = @"

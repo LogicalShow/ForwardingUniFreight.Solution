@@ -27,6 +27,8 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         private static void RequireValidSources(BillWriteSources sources)
         {
             var issues = new BillWriteValidator().Validate(sources);
+            if (sources != null && sources.Review != null && sources.Review.Bill != null)
+                issues.AddRange(new BillDataValidator().Validate(sources.Review.Bill));
             if (issues.Count > 0)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.BillWriteValidationFailed, BillWorkflowMessages.BillWriteValidationFailed, issues);

@@ -190,6 +190,7 @@ namespace BillWorkflow.Common.Services
             ValidateBillReviewVersion(data.Version, expectedVersion);
             RequireReadableBill(data);
             RequireEditableReview(data);
+            RequireNoBlockingBillIssues(data);
             var requirements = GetRequirements(data, context);
             var validation = ValidateSavedReferences(data, context, requirements);
             var referenceIssues = new List<ValidationIssue>();

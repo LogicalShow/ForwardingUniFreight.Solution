@@ -17,18 +17,31 @@
                 <div class="modal-body">
                     <div id="docAiExtractUsageBanner" aria-live="polite"></div>
                     <div id="docAiQuotaContact"></div>
-                    <div class="row">
-                        <div class="col-sm-8">
-                            <div class="input-group">
-                                <span class="input-group-btn">
-                                    <label id="lblDocAiChooseFile" for="fileDocAi" class="btn btn-default btn-sm m-b-none"><i class="fa fa-upload"></i>&nbsp;@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_UploadFile</label>
-                                </span>
-                                <input id="txtDocAiFileName" type="text" class="form-control input-sm" readonly placeholder="@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_NoFileChosen" />
-                            </div>
+                    @* Upload area: drop zone (no file) or file card (file chosen / document reopened); Read is in the footer next to Close.
+                       DocAiReview.js shows and hides this whole .row through #txtDocAiFileName. *@
+                    <div class="row docai-upload">
+                        <div class="col-sm-12">
+                            <input id="txtDocAiFileName" type="hidden" />
                             <input id="fileDocAi" type="file" class="hide" accept=".pdf,.jpg,.jpeg,.png,.tif,.tiff" onchange="DocAiExtract_FileChosen(this);" />
-                        </div>
-                        <div class="col-sm-4">
-                            <button id="btnDocAiRemove" type="button" class="btn btn-link btn-sm hide" title="@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_RemoveFile" onclick="DocAiExtract_Remove();"><i class="fa fa-trash-o fa-lg"></i></button>
+                            <div id="docAiUploadEmpty">
+                                <label id="docAiDropZone" for="fileDocAi" class="docai-dropzone">
+                                    <i class="fa fa-cloud-upload docai-dropzone-icon"></i>
+                                    <span class="h4 font-bold docai-dropzone-title">@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_UploadFile</span>
+                                    <span class="text-muted">Drag a PDF here, or click to choose a file to extract</span>
+                                    <small class="text-muted">PDF &middot; up to 20 MB</small>
+                                </label>
+                            </div>
+                            <div id="docAiFileCard" class="docai-file-card hide">
+                                <i class="fa fa-file-pdf-o docai-file-icon"></i>
+                                <div class="docai-file-info">
+                                    <div id="docAiFileName" class="font-bold docai-file-name"></div>
+                                    <div id="docAiFileMeta" class="text-muted text-sm"></div>
+                                </div>
+                                <div class="docai-file-actions">
+                                    <label id="lblDocAiChange" for="fileDocAi" class="btn btn-link btn-sm m-b-none"><i class="fa fa-refresh"></i>&nbsp;Change</label>
+                                    <button id="btnDocAiRemove" type="button" class="btn btn-link btn-sm hide" title="@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_RemoveFile" onclick="DocAiExtract_Remove();"><i class="fa fa-trash-o fa-lg"></i></button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <p id="pDocAiStatus" aria-live="polite" class="m-t-sm m-b-sm text-muted">&nbsp;</p>
@@ -66,8 +79,26 @@
         #DocAiExtractModal .docai-review-ids > div { width:auto; padding:0; }
         #DocAiExtractModal .docai-review-ids > div + div { margin-left:16px; }
         #DocAiExtractModal .docai-review-footer { border-top:1px solid #eee; padding-top:10px; }
+        /* Upload area (theme colours: #e8e8e8 borders, #f5f5f5 panels, #428bca primary). */
+        #DocAiExtractModal .docai-dropzone { display:block; margin:0; padding:28px 16px; text-align:center; cursor:pointer; font-weight:normal;
+            border:2px dashed #d0d0d0; border-radius:2px; background:#fafafa; transition:border-color .15s, background-color .15s; }
+        #DocAiExtractModal .docai-dropzone:hover, #DocAiExtractModal .docai-dropzone.docai-dragover { border-color:#428bca; background:#f3f8fc; }
+        #DocAiExtractModal .docai-dropzone > span, #DocAiExtractModal .docai-dropzone > small { display:block; }
+        #DocAiExtractModal .docai-dropzone-icon { font-size:44px; color:#428bca; line-height:1; }
+        #DocAiExtractModal .docai-dropzone-title { margin:8px 0 4px; }
+        #DocAiExtractModal .docai-dropzone > small { margin-top:6px; }
+        #DocAiExtractModal .docai-upload.docai-busy .docai-dropzone, #DocAiExtractModal .docai-upload.docai-busy label.btn { pointer-events:none; opacity:.6; }
+        #DocAiExtractModal .docai-file-card { display:table; width:100%; padding:12px 14px; background:#f5f5f5; border:1px solid #e8e8e8; border-radius:2px; }
+        #DocAiExtractModal .docai-file-card > * { display:table-cell; vertical-align:middle; }
+        #DocAiExtractModal .docai-file-icon { width:44px; font-size:34px; color:#d9534f; }
+        #DocAiExtractModal .docai-file-name { overflow-wrap:anywhere; }
+        #DocAiExtractModal .docai-file-actions { text-align:right; white-space:nowrap; }
         #DocAiExtractModal .docai-review-pager { float:left; margin-left:12px; }
         #DocAiExtractModal .docai-review-pager .pagination { margin:0; }
         #DocAiExtractModal .docai-review-search { max-width:500px; }
+        /* Matching steps: the value read from the B/L, set apart from the match result (theme panel colours, primary accent). */
+        #DocAiExtractModal .docai-review-source { margin-bottom:14px; padding:10px 14px; background:#f5f5f5; border:1px solid #e8e8e8; border-left:3px solid #428bca; border-radius:2px; }
+        #DocAiExtractModal .docai-review-source-value { margin-top:2px; font-size:16px; font-weight:bold; color:#333; overflow-wrap:anywhere; cursor:text; -webkit-user-select:all; -ms-user-select:all; user-select:all; }
+        #DocAiExtractModal .docai-review-copy { margin:-4px -8px 0 8px; }
     </style>
 }

@@ -14,8 +14,7 @@ var DocAiExtract_PollActive = false;
 var DocAiExtract_PollRequest = null;
 var DocAiExtract_PollGeneration = 0;
 var DocAiExtract_MaxBytes = 20 * 1024 * 1024;
-// Loading messages shown one after another while a document is read, in the order the work happens
-// (receive -> read -> recognise -> find -> extract -> check -> prepare); the last one stays until the read ends.
+// Loading messages while a document is read: the first is shown once, the others loop until the read ends.
 var DocAiExtract_LoadingMessages = [
     "Uploading your document...",
     "Reading your document...",
@@ -23,12 +22,13 @@ var DocAiExtract_LoadingMessages = [
     "Finding Bills of Lading in your document...",
     "Extracting your bill details...",
     "Checking containers and totals...",
-    "Preparing your results...",
-    "This is taking longer than usual. We're still preparing your results."
+    "Preparing your results..."
 ];
-var DocAiExtract_LoadingInterval = 5000;
+var DocAiExtract_LoadingInterval = 5000;   // next message
 var DocAiExtract_LoadingStep = 0;
 var DocAiExtract_LoadingTimer = null;
+var DocAiUsage_Exhausted = false;       // page balance used up (DocAiUsage_Toolbar): Read stays disabled
+var DocAiExtract_FileSize = null;       // bytes of the chosen file, for the file card (unknown for a reopened document)
 
 function DocAiExtract_Open() {
     DocAiUsage_State();
@@ -75,6 +75,7 @@ function DocAiExtract_FileChosen(pInput) {
     }
     DocAiExtract_StopPolling();
     $("#txtDocAiFileName").val(DocAiExtract_SingleLine(file.name));
+    DocAiExtract_FileSize = file.size;
     DocAiExtract_Doc = null;
 
     DocAiExtract_Render("chosen");
@@ -169,7 +170,8 @@ function DocAiExtract_Show(pDoc) {
 function DocAiExtract_ShowError(jqXHR) {
     var message = null;
     try { message = JSON.parse(jqXHR.responseText).message; } catch (e) { }
-    DocAiExtract_Doc = { state: "failed", errorMessage: message };
+    // no response at all (status 0) is a connection problem; otherwise keep the HTTP status for Details
+    DocAiExtract_Doc = { state: "failed", errorMessage: message, errorCode: jqXHR && jqXHR.status ? "HTTP_" + jqXHR.status : "NETWORK" };
     DocAiExtract_StopPolling();
     DocAiExtract_Render("failed");
 }
@@ -241,9 +243,9 @@ function DocAiExtract_ReadingStatus() {
     if (DocAiExtract_Doc && DocAiExtract_Doc.sendState == "waiting to send") {
         if (DocAiExtract_Doc.nextSubmitAt) {
             var time = new Date(DocAiExtract_Doc.nextSubmitAt);
-            return "Saved. " + (DocAiExtract_Doc.errorCode == "NETWORK" ? "DocAi isn't reachable; next attempt at " : "Waiting to send; next attempt at ")
+            return (DocAiExtract_Doc.errorCode == "NETWORK" ? "The reading service can't be reached right now. We'll try again at " : "Your document is waiting to be sent. We'll send it at ")
                 + (isNaN(time.getTime()) ? DocAiExtract_SingleLine(DocAiExtract_Doc.nextSubmitAt) : time.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))
-                + ". You can close this dialog; your document is saved.";
+                + ". It's saved, so you can close this dialog.";
         }
         return "Saved. Waiting to send your document. You can close this dialog; your document is saved.";
     }
@@ -259,13 +261,10 @@ function DocAiExtract_StartLoadingMessages() {
     var generation = DocAiExtract_Generation;
     DocAiExtract_LoadingTimer = setInterval(function () {
         if (generation != DocAiExtract_Generation) return;
-        if (DocAiExtract_State != "reading" || DocAiExtract_LoadingStep >= DocAiExtract_LoadingMessages.length - 1) {
-            DocAiExtract_StopLoadingMessages();
-            return;
-        }
-        DocAiExtract_LoadingStep++;
+        if (DocAiExtract_State != "reading") { DocAiExtract_StopLoadingMessages(); return; }
+        // the next message; after the last one, back to the second (the upload is not repeated)
+        DocAiExtract_LoadingStep = DocAiExtract_LoadingStep >= DocAiExtract_LoadingMessages.length - 1 ? 1 : DocAiExtract_LoadingStep + 1;
         DocAiExtract_ShowReadingStatus();
-        if (DocAiExtract_LoadingStep >= DocAiExtract_LoadingMessages.length - 1) DocAiExtract_StopLoadingMessages();
     }, DocAiExtract_LoadingInterval);
 }
 
@@ -295,27 +294,37 @@ function DocAiExtract_NewIntentId() {
 
 function DocAiExtract_ClearFile() {
     DocAiExtract_IntentId = null;
+    DocAiExtract_FileSize = null;
     $("#fileDocAi").val("");
     $("#txtDocAiFileName").val("");
+    $("#btnDocAiRead").prop("disabled", true);
+    if (document.getElementById("fileDocAi")) DocAiExtract_RenderUpload();   // back to the drop zone, also after a rejected file
 }
 
+// What went wrong and what to do, in plain words. Codes and technical text go to DocAiExtract_FailureDetails.
 function DocAiExtract_FailureMessage(doc) {
-    debugger;
     var code = doc && doc.errorCode != null ? String(doc.errorCode) : "";
     switch (code) {
         case "CANCELLED": return "";
         case "QUOTA_EXHAUSTED": return DocAiUsage_QuotaText(doc);
-        case "UNCLASSIFIED": return "This file is not a bill of lading or a cargo manifest.";
-        case "TOO_MANY_PAGES":
-            return "This file has too many pages for AI extraction."
-                + (doc.errorMessage ? " (" + doc.errorMessage + ")" : "");
+        case "UNCLASSIFIED": return "This file doesn't look like a bill of lading or a cargo manifest. Check the file, then choose another one.";
+        case "TOO_MANY_PAGES": return "This file has more pages than can be read at once. Split it into smaller files and read each one.";
         case "FILE_TOO_LARGE": case "HTTP_413": case "413":
-            return "This file is too large for AI extraction.";
+            return "This file is too large to read. Choose a file of up to 20 MB.";
         case "UNSUPPORTED_FILE_TYPE": case "HTTP_415": case "415":
-            return "This file type is not supported for AI extraction.";
-        case "INVALID_DOCUMENT": return "This document could not be read for AI extraction.";
-        default: return "AI extraction failed. Please try again later." + (code ? " (" + code + ")" : "");
+            return "This type of file can't be read. Choose a PDF, JPEG, PNG or TIFF file.";
+        case "INVALID_DOCUMENT": return "This file couldn't be opened. It may be damaged or password-protected. Try another copy of it.";
+        case "NETWORK": return "We couldn't reach the server. Check your connection, then click Read again.";
+        default: return "Something went wrong while reading this document. Please try again in a few minutes. If it keeps happening, contact support.";
     }
+}
+// For support: the code and the service's own message, shown only when the user opens "Details".
+function DocAiExtract_FailureDetails(doc) {
+    if (!doc || (doc.errorCode == "QUOTA_EXHAUSTED" || doc.errorCode == "CANCELLED")) return null;
+    var parts = [];
+    if (doc.errorCode != null && doc.errorCode !== "") parts.push("Error code: " + String(doc.errorCode));
+    if (doc.errorMessage) parts.push(DocAiExtract_SingleLine(doc.errorMessage));
+    return parts.length ? parts.join(" · ") : null;
 }
 
 function DocAiExtract_Render(pState) {
@@ -325,16 +334,13 @@ function DocAiExtract_Render(pState) {
     $("#btnDocAiCancel").toggleClass("hide", !DocAiExtract_CanCancel());
     if (reading && !wasReading) DocAiExtract_StartLoadingMessages();   // polling re-renders "reading": keep the current message
     else if (!reading) DocAiExtract_StopLoadingMessages();
-    var hasFile = $("#txtDocAiFileName").val() != "";
     var chosen = document.getElementById("fileDocAi").files.length > 0;
 
     // The labels come from App_Resources through the button's data-label-* attributes (Views/DocAi/_ExtractWithAiModal.cshtml).
-    var readButton = $("#btnDocAiRead").prop("disabled", reading || !chosen);
+    var readButton = $("#btnDocAiRead").prop("disabled", reading || !chosen || DocAiUsage_Exhausted);
     readButton.empty().append($("<i></i>").addClass(reading ? "fa fa-spinner fa-spin" : "fa fa-magic"))
         .append(document.createTextNode("\u00a0" + (readButton.attr(reading ? "data-label-reading" : "data-label-read") || (reading ? "Reading..." : "Read"))));
-    $("#btnDocAiRemove").toggleClass("hide", !hasFile).prop("disabled", reading);
-    $("#lblDocAiChooseFile").toggleClass("disabled", reading);
-    $("#fileDocAi").prop("disabled", reading);
+    DocAiExtract_RenderUpload();
     $("#btnDocAiCompare").prop("disabled", true);         // phase 2
 
     var manifest = DocAiExtract_Doc && DocAiExtract_Doc.resultType == "cargo-manifest.v1";
@@ -343,7 +349,7 @@ function DocAiExtract_Render(pState) {
     else if (reading) status = DocAiExtract_ReadingStatus();
     else if (pState == "done")
         status = (DocAiExtract_Doc && DocAiExtract_Doc.completedAt ? "Read on " + DocAiExtract_Doc.completedAt + ". " : "")
-            + "Open View Details to review each bill of lading. Low-confidence values are marked in orange.";
+            + "Open a bill of lading below to review it. Low-confidence values are marked in orange.";
     else if (pState == "failed") {
         statusClass = "text-danger";
         status = DocAiExtract_FailureMessage(DocAiExtract_Doc);
@@ -354,6 +360,18 @@ function DocAiExtract_Render(pState) {
     var notice = DocAiExtract_ModelChangedNotice(DocAiExtract_Doc);
     if (notice) status += " " + notice.textContent;
     $("#pDocAiStatus").attr("class", "m-t-sm m-b-sm " + statusClass).text(status);
+    var failureDetails = pState == "failed" ? DocAiExtract_FailureDetails(DocAiExtract_Doc) : null;
+    if (failureDetails) {   // the code stays out of the message; a small "Details" link shows it for support
+        var statusLine = document.getElementById("pDocAiStatus"), more = DocAiExtract_Node("small", failureDetails, "text-muted hide");
+        var toggle = DocAiExtract_Node("a", "Details", "m-l-xs"); toggle.href = "#"; toggle.setAttribute("aria-expanded", "false");
+        toggle.onclick = function () {
+            var open = more.className.indexOf("hide") >= 0;
+            more.className = "text-muted" + (open ? "" : " hide"); toggle.textContent = open ? "Hide details" : "Details";
+            toggle.setAttribute("aria-expanded", String(open)); return false;
+        };
+        statusLine.appendChild(document.createTextNode(" ")); statusLine.appendChild(toggle);
+        statusLine.appendChild(DocAiExtract_Node("br")); statusLine.appendChild(more);
+    }
     if (reading) DocAiExtract_ShowReadingStatus();
     $("#btnDocAiCompare").toggleClass("hide", !!manifest);
     var details = document.getElementById("divDocAiDetails");
@@ -368,6 +386,44 @@ function DocAiExtract_SingleLine(value) {
     return String(value).replace(/\s*(?:\r\n|\r|\n)\s*/g, ", ");
 }
 
+// Upload area: drop zone without a file, file card (name, size, Change, Remove) with one; locked while reading.
+function DocAiExtract_RenderUpload() {
+    var reading = DocAiExtract_State == "reading";
+    var hasFile = $("#txtDocAiFileName").val() != "";
+    var chosen = document.getElementById("fileDocAi").files.length > 0;
+    $("#btnDocAiRemove").toggleClass("hide", !hasFile).prop("disabled", reading);
+    $("#lblDocAiChange").toggleClass("disabled", reading);
+    $("#fileDocAi").prop("disabled", reading);
+    $("#docAiUploadEmpty").toggleClass("hide", hasFile);
+    $("#docAiFileCard").toggleClass("hide", !hasFile);
+    $(".docai-upload").toggleClass("docai-busy", reading);
+    $("#docAiFileName").text($("#txtDocAiFileName").val());
+    var meta = [];
+    if (chosen && DocAiExtract_FileSize != null) meta.push(DocAiExtract_FormatSize(DocAiExtract_FileSize));
+    meta.push("PDF");
+    $("#docAiFileMeta").text(meta.join(" · "));
+}
+
+function DocAiExtract_FormatSize(bytes) {
+    return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
+}
+
+// Drag a PDF onto the drop zone: same path as choosing it with the file dialog (DocAiExtract_FileChosen).
+jQuery(document).on("dragenter dragover", "#docAiDropZone", function (e) {
+    e.preventDefault();
+    if (!$(".docai-upload").hasClass("docai-busy")) $(this).addClass("docai-dragover");
+});
+jQuery(document).on("dragleave dragend", "#docAiDropZone", function () { $(this).removeClass("docai-dragover"); });
+jQuery(document).on("drop", "#docAiDropZone", function (e) {
+    e.preventDefault();
+    $(this).removeClass("docai-dragover");
+    var files = e.originalEvent && e.originalEvent.dataTransfer ? e.originalEvent.dataTransfer.files : null;
+    var input = document.getElementById("fileDocAi");
+    if (!files || !files.length || !input || input.disabled) return;
+    try { input.files = files; } catch (ex) { swal("Sorry", "Click the upload area to choose the file."); return; }
+    DocAiExtract_FileChosen(input);
+});
+
 function DocAiExtract_Node(tag, text, className) {
     var node = document.createElement(tag);
     if (text != null) node.textContent = String(text);
@@ -377,16 +433,9 @@ function DocAiExtract_Node(tag, text, className) {
 
 // Model ids and mapping descriptions are always text nodes, including hostile service data.
 function DocAiExtract_ModelChangedNotice(doc) {
+    // Users only need to know the results were refreshed; which model or mapping changed is not shown to them.
     if (!doc || doc.runReason !== "ModelChanged" || (doc.changes && doc.changes.rereadSkipped == "QUOTA_EXHAUSTED")) return null;
-    var changes = doc.changes || {}, reasons = [];
-    function model(change, label) {
-        if (change) reasons.push(label + " changed (" + (change.oldModelId == null ? "unknown" : String(change.oldModelId))
-            + " \u2192 " + (change.newModelId == null ? "unknown" : String(change.newModelId)) + ")");
-    }
-    model(changes.classifier, "the classifier");
-    model(changes.extractModel, "the extraction model");
-    if (changes.mapping === true) reasons.push("the field mapping changed");
-    return DocAiExtract_Node("p", "Read again because " + (reasons.length ? reasons.join("; ") : "the model changed") + ".", "text-info");
+    return DocAiExtract_Node("p", "These results were updated with an improved version of the document reader.", "text-info");
 }
 
 function DocAiExtract_DetailsElement(doc) {
@@ -476,13 +525,17 @@ function DocAiUsage_Toolbar(usage) {
     var low = !!usage && usage.available === true && usage.status == "Low";
     var note = exhausted ? DocAiUsage_Format("toolbarExhausted", [DocAiUsage_Support().name])
         : low ? DocAiUsage_Format("toolbarLow", [usage.remaining]) : "";
-    $("#btnDocAiExtract").prop("disabled", exhausted).attr("title", exhausted ? note : ($("#btnDocAiExtract").attr("data-default-title") || DocAiUsage_Text.previousTitle));
+    // Extract with AI stays enabled when the balance is exhausted: the dialog is also where AI Usage lives. Read is disabled instead.
+    DocAiUsage_Exhausted = exhausted;
+    $("#btnDocAiExtract").attr("title", exhausted ? note : ($("#btnDocAiExtract").attr("data-default-title") || DocAiUsage_Text.previousTitle));
+    if (exhausted) $("#btnDocAiRead").prop("disabled", true);
+    else if (DocAiExtract_State == "chosen") $("#btnDocAiRead").prop("disabled", false);
     $("#docAiUsageNote").attr("class", exhausted ? "text-danger" : "text-warning").text(note);
     DocAiUsage_Replace("docAiExtractUsageBanner", DocAiUsage_Banner(usage, DocAiUsage_Support()));
 }
 var DocAiUsage_StateGeneration = 0;
 function DocAiUsage_State() {
-    if (!document.getElementById("btnDocAiUsage")) return;
+    if (!document.getElementById("btnDocAiExtract")) return;
     var generation = ++DocAiUsage_StateGeneration;
     $.ajax({ type: "GET", url: strServerURL + "/api/DocAi/UsageState", dataType: "json", cache: false,
         success: function (usage) { if (generation == DocAiUsage_StateGeneration) DocAiUsage_Toolbar(usage); },
@@ -644,6 +697,7 @@ function DocAiUsage_Element(u) {
     return root;
 }
 var DocAiUsage_RefreshGeneration = 0;
+// The AI Usage link next to Extract with AI opens its own dialog.
 function DocAiUsage_Open() {
     // Title and Refresh come from App_Resources in Views/DocAi/_AiUsageModal.cshtml.
     jQuery("#DocAiUsageModal").modal("show"); DocAiUsage_Refresh();
@@ -661,4 +715,4 @@ function DocAiUsage_Refresh() {
 }
 jQuery(document).on("hidden.bs.modal", "#DocAiUsageModal", function () { DocAiUsage_State(); });
 jQuery(document).on("click", "#stepsShipments", function () { DocAiUsage_State(); });
-if (document.getElementById && document.getElementById("btnDocAiUsage")) DocAiUsage_State();
+if (document.getElementById && document.getElementById("btnDocAiExtract")) DocAiUsage_State();

@@ -16,7 +16,7 @@
 //mytable.getElementsByTagName("tr")[i].getElementsByTagName("td")[j].getAttribute("class")
 
 debugger;
-var version = 21.4; // DocAi: no technical delivery text in the dialog
+var version = 25.4; // DocAi: the value read from the B/L stands out on the matching steps (DocAiReview.js, _ExtractWithAiModal.cshtml changed)
 var listVehicleTracking = '[]';
 var glbVersion = 14; //20200210 2300 ForwPublish w FlexiUpload Fix
 var TRCK_WorkingOnDrivers = 1;

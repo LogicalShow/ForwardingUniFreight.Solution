@@ -2841,7 +2841,7 @@
                                     @if (Forwarding.MvcApp.DocAi.DocAiSettings.Enabled)
                                     {
                                         <button id="btnDocAiExtract" type="button" class="btn btn-primary btn-sm m-t-n-xs" title="@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_ExtractTooltip" data-default-title="@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_ExtractTooltip" onclick="DocAiExtract_Open();"><i class="fa fa-magic"></i>&nbsp;@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_ExtractWithAI</button>
-                                        <button id="btnDocAiUsage" type="button" class="btn btn-default btn-sm m-t-n-xs" onclick="DocAiUsage_Open();"><i class="fa fa-pie-chart"></i>&nbsp;@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_AIUsage</button>
+                                        <a id="btnDocAiUsage" href="#" class="m-l-sm" onclick="DocAiUsage_Open(); return false;">@Forwarding.MvcApp.App_Resources.App_Resources.DocAi_AIUsage</a>
                                         <small id="docAiUsageNote" aria-live="polite"></small>
                                     }
                                     @Html.Partial("~/Views/DocAi/_ExtractWithAiModal.cshtml")

@@ -13,6 +13,16 @@ var DocAiReview_Steps = [
 var DocAiReview_LowConfidence = 0.8;   // values read with a confidence below this get the "Low confidence" badge
 var DocAiReview_CompletedStatus = "Completed"; // bill status once Phase 3 (CompleteBill) has inserted the house B/L; shown as "Completed"
 
+function DocAiReview_HouseAdded() {
+    if (typeof Shipments_LoadAvailableShipments != "function") return;   // not opened from the Operations page
+    jQuery("#hNumberOfHousesConnected").val((parseInt(jQuery("#hNumberOfHousesConnected").val()) || 0) + 1);
+    Shipments_LoadAvailableShipments();
+    GetListWithOpCodeAndHouseNoAndClientEmailAttr(jQuery("#hOperationID").val(), "/api/Operations/LoadWithParameters", null, "slDocsOutOperations"
+        , { pPageNumber: 1, pPageSize: 99999, pWhereClause: " WHERE ID = " + jQuery("#hOperationID").val() + " OR MasterOperationID = " + jQuery("#hOperationID").val(), pOrderBy: "HouseNumber" }
+        , function () { jQuery("#slEditInvoiceOperations").html(jQuery("#slDocsOutOperations").html()); });
+    Routings_SetTableProperties();
+}
+
 function DocAiReview_Element(doc) {
     var root = DocAiExtract_Node("div", null, "docai-review");
     var data = doc.details || {}, bills = [];
@@ -692,6 +702,7 @@ function DocAiReview_Element(doc) {
                     b.version = r.Version || b.version; b.status = r.ReviewStatus || b.status;
                     root.insertBefore(node("div", "Successful", "alert alert-success"), root.firstChild);   // validation passed, house inserted
                     complete.disabled = true; top();
+                    DocAiReview_HouseAdded();   // refresh Connected Houses like manual Add House
                 }, false, function () { top(); });
             });
         });

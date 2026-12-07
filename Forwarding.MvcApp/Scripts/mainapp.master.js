@@ -16,7 +16,7 @@
 //mytable.getElementsByTagName("tr")[i].getElementsByTagName("td")[j].getAttribute("class")
 
 debugger;
-var version = 25.5; // DocAi: Complete refreshes the Connected Houses list like manual Add House (DocAiReview.js changed)
+var version = 25.6; // DocAi: Complete refreshes Connected Houses like manual Add House; error messages shown once (DocAiReview.js changed)
 var listVehicleTracking = '[]';
 var glbVersion = 14; //20200210 2300 ForwPublish w FlexiUpload Fix
 var TRCK_WorkingOnDrivers = 1;

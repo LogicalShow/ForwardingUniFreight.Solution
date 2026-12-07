@@ -36,14 +36,20 @@ function DocAiReview_Element(doc) {
         busy = on;
         Array.prototype.forEach.call(root.getElementsByTagName("button"), function (b) { if (on) { b.reviewWasDisabled = b.disabled; b.disabled = true; } else b.disabled = !!b.reviewWasDisabled; });
     }
+    // Error message + field Validation messages, without repeats (the server may send the same text in both).
+    function messages(e) {
+        var seen = [];
+        [e.Message || "Review is unavailable. Try again."].concat((e.ValidationErrors || []).map(function (v) { return v.Message; }))
+            .forEach(function (m) { if (m && seen.indexOf(m) < 0) seen.push(m); });
+        return seen;
+    }
     function error(e, starting) {
         if (starting) { clear(); dialogFooter(true); }
         var alert = node("div", null, "alert alert-danger");
-        alert.appendChild(node("div", e.Message || "Review is unavailable. Try again."));
-        (e.ValidationErrors || []).forEach(function (v) { alert.appendChild(node("div", v.Message)); });
+        messages(e).forEach(function (m) { alert.appendChild(node("div", m)); });
         root.insertBefore(alert, root.firstChild);
         if (!starting && ["BILL_REVIEW_VERSION_CHANGED", "MASTER_CONTEXT_CHANGED", "REFERENCES_ALREADY_CONFIRMED"].indexOf(e.Code) >= 0)
-            loadList([e.Message].concat((e.ValidationErrors || []).map(function (v) { return v.Message; })).join(" "), true);
+            loadList(messages(e).join(" "), true);
     }
     function request(action, body, done, starting, failure) {
         if (!valid() || busy) return;

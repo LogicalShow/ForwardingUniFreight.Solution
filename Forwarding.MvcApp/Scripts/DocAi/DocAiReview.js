@@ -530,9 +530,12 @@ function DocAiReview_Element(doc) {
                     if (!valid() || view != screen || ticket != query) return;
                     searchingNow(false);
                     if (r.Error) { error(r.Error); if (failed) failed(); } else done(r.Data || {});
-                }, error: function (xhr) {
+                }, error: function (xhr, textStatus) {
                     if (!valid() || view != screen || ticket != query) return;
-                    searchingNow(false); error((xhr.responseJSON || {}).Error || {}); if (failed) failed();
+                    searchingNow(false);
+                    // select2 aborts the running search when the text changes: not an error.
+                    if (textStatus != "abort") error((xhr.responseJSON || {}).Error || {});
+                    if (failed) failed();
                 } });
         }
         var jq = (window.$ && $.fn && $.fn.select2) ? $ : (jQuery.fn.select2 ? jQuery : null);

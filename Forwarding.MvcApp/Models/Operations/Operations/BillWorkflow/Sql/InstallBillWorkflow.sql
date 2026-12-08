@@ -1,3 +1,6 @@
+USE [ForwardingUniFreight];
+GO
+
 -- Fresh installation for document extraction and bill workflow (Phases 1, 2 and 3).
 -- Run the whole file in the restored application database before enabling DocAi.
 -- Existing Operations, Customers, Ports and Users tables are prerequisites.

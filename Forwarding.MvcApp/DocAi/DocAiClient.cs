@@ -797,7 +797,7 @@ namespace Forwarding.MvcApp.DocAi
             {
                 Trace.TraceError(
                     "DocAi is off: cannot read dbo.DocAiIdentity (SQL error {0}). "
-                    + "Run db/docai/10d_docai_identity.sql and grant SELECT to the kit.",
+                    + "Run InstallBillWorkflow.sql and grant SELECT to the kit.",
                     exception.Number);
                 return false;
             }
@@ -805,7 +805,7 @@ namespace Forwarding.MvcApp.DocAi
             if (company == null || !Regex.IsMatch(company, @"\A" + ProductCode + @"-[A-Z0-9]{1,20}\z"))
             {
                 Trace.TraceError(
-                    "DocAi is off: dbo.DocAiIdentity has no valid {0} row. Run db/docai/10d_docai_identity.sql.",
+                    "DocAi is off: dbo.DocAiIdentity has no valid {0} row. Configure ProductCode and TenantCode; ConsumerCode is computed.",
                     ProductCode);
                 return false;
             }

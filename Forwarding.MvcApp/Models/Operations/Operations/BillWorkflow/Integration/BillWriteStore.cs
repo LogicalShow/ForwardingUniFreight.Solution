@@ -88,7 +88,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         {
             using (var command = CreateCommand(connection, transaction, @"
 SELECT EntityID, ReviewContextJson
-FROM dbo.AIDocumentExtraction WITH (UPDLOCK, HOLDLOCK)
+FROM dbo.AIDocumentExtractions WITH (UPDLOCK, HOLDLOCK)
 WHERE ID = @DocumentID AND IsDemo = @IsDemo AND EntityName = 'Operation'
   AND ExtractionStatus = 'Completed' AND BillsStatus = 'Ready' AND SupersededByExtractionID IS NULL;"))
             {
@@ -400,7 +400,7 @@ WHERE ID = @MasterID;"))
             }
             var master = contexts.LoadMasterOperationForWrite(writeSet.Operation.MasterOperationID, userId, connection, transaction);
             using (var command = CreateCommand(connection, transaction, @"
-UPDATE dbo.AIDocumentExtraction SET ReviewContextJson = @Context WHERE ID = @DocumentID AND IsDemo = @IsDemo;"))
+UPDATE dbo.AIDocumentExtractions SET ReviewContextJson = @Context WHERE ID = @DocumentID AND IsDemo = @IsDemo;"))
             {
                 // The only inherited change made here is the master's audited house count.
                 // Refresh this document's stamp so its other bills can continue normally.
@@ -438,7 +438,7 @@ SELECT @@ROWCOUNT;"))
         {
             using (var command = CreateCommand(connection, transaction, @"
 SELECT b.ID, b.Version, b.OperationID AS CreatedOperationID, o.Code
-FROM dbo.AIDocumentBills b JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+FROM dbo.AIDocumentBills b JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 JOIN dbo.Operations o ON o.ID = b.OperationID
 WHERE b.ID = @BillID AND b.ReviewStatus = 3 AND d.IsDemo = @IsDemo;"))
             {

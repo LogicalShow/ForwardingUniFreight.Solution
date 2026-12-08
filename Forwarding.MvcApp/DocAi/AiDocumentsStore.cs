@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Configuration;
 using System.Data;
@@ -66,7 +66,7 @@ BEGIN
     THROW 50003, 'DocAi identity lock unavailable. Retry the same request.', 1;
 END;
 SELECT TOP (1) @owner = d.ID
-FROM dbo.AIDocumentExtraction d JOIN dbo.AIDocumentExtraction source ON source.ID = @localId
+FROM dbo.AIDocumentExtractions d JOIN dbo.AIDocumentExtractions source ON source.ID = @localId
 WHERE d.RemoteJobId = @remoteJobId AND d.RemoteRunNo = @runNo
   AND d.IsDemo = source.IsDemo AND d.SupersededByExtractionID IS NULL
   AND d.ExtractionStatus <> 'Cancelled'
@@ -74,14 +74,14 @@ WHERE d.RemoteJobId = @remoteJobId AND d.RemoteRunNo = @runNo
   AND (d.EntityID = source.EntityID OR (d.EntityID IS NULL AND source.EntityID IS NULL))
 ORDER BY d.CreatedAt, d.ID;
 IF @owner IS NOT NULL AND @owner <> @localId
-   AND EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WHERE ID = @localId AND ExtractionStatus IN ('Pending', 'Submitted'))
+   AND EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @localId AND ExtractionStatus IN ('Pending', 'Submitted'))
 BEGIN
-    UPDATE dbo.AIDocumentExtraction SET SupersededByExtractionID = @owner, ExtractionStatus = 'Failed',
+    UPDATE dbo.AIDocumentExtractions SET SupersededByExtractionID = @owner, ExtractionStatus = 'Failed',
         ErrorCode = 'DUPLICATE', CompletedAt = GETDATE(), ClaimToken = NULL
     WHERE ID = @localId AND SupersededByExtractionID IS NULL
       AND ExtractionStatus IN ('Pending', 'Submitted');
     SET @bindingCount = @bindingCount + @@ROWCOUNT;
-    UPDATE dbo.AIDocumentExtraction SET SupersededByExtractionID = @owner
+    UPDATE dbo.AIDocumentExtractions SET SupersededByExtractionID = @owner
     WHERE SupersededByExtractionID = @localId AND ExtractionStatus <> 'Cancelled';
     SET @bindingCount = @bindingCount + @@ROWCOUNT;
 END
@@ -89,7 +89,7 @@ END
         private const string RepairBillsSql = @"
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
-IF EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WITH (UPDLOCK, HOLDLOCK)
+IF EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WITH (UPDLOCK, HOLDLOCK)
     WHERE ID = @localId AND ExtractionStatus = 'Completed' AND ResultJson IS NOT NULL AND ResultPurgedAt IS NULL
       AND (BillsStatus IS NULL OR (@retryFailed = 1 AND BillsStatus = 'Failed')) AND ResultJson = @body)
 BEGIN
@@ -98,9 +98,9 @@ BEGIN
     BEGIN
         INSERT dbo.AIDocumentBills (AIDocumentExtractionID, BillIndex, BillJson, BillWithConfidenceJson)
         SELECT @localId, BillIndex, BillJson, BillWithConfidenceJson FROM @bills;
-        UPDATE dbo.AIDocumentExtraction SET BillsStatus = @billsStatus, BillsExpectedCount = @expectedCount WHERE ID = @localId;
+        UPDATE dbo.AIDocumentExtractions SET BillsStatus = @billsStatus, BillsExpectedCount = @expectedCount WHERE ID = @localId;
     END
-    ELSE UPDATE dbo.AIDocumentExtraction SET BillsStatus = 'Failed', BillsExpectedCount = NULL WHERE ID = @localId;
+    ELSE UPDATE dbo.AIDocumentExtractions SET BillsStatus = 'Failed', BillsExpectedCount = NULL WHERE ID = @localId;
 END;
 COMMIT TRANSACTION;";
 
@@ -121,7 +121,7 @@ COMMIT TRANSACTION;";
         {
             const string sql = @"
 SELECT TOP (1) ID, ExtractionStatus, RemoteJobId, RemoteRunNo
-FROM dbo.AIDocumentExtraction
+FROM dbo.AIDocumentExtractions
 WHERE FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode
   AND (RequestedShippingLineCode = @shippingLineCode OR (RequestedShippingLineCode IS NULL AND @shippingLineCode IS NULL))
   AND (EntityName = @entityName OR (EntityName IS NULL AND @entityName IS NULL))
@@ -181,8 +181,8 @@ BEGIN
     ROLLBACK TRANSACTION;
     THROW 50003, 'DocAi identity lock unavailable. Retry the same request.', 1;
 END;
-IF EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WHERE ID = @localId)
-   AND NOT EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WHERE ID = @localId
+IF EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @localId)
+   AND NOT EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @localId
        AND FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode AND IsDemo = @isDemo
        AND Reprocess = @reprocess
        AND (RequestedShippingLineCode = @shippingLineCode OR (RequestedShippingLineCode IS NULL AND @shippingLineCode IS NULL))
@@ -191,20 +191,20 @@ IF EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WHERE ID = @localId)
     THROW 50002, 'Upload intent does not match the original request.', 1;
 
 IF @isDemo = 0 AND @reprocess = 0
-    SELECT TOP (1) @inflight = ID FROM dbo.AIDocumentExtraction
+    SELECT TOP (1) @inflight = ID FROM dbo.AIDocumentExtractions
     WHERE FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode
       AND (RequestedShippingLineCode = @shippingLineCode OR (RequestedShippingLineCode IS NULL AND @shippingLineCode IS NULL))
       AND (EntityName = @entityName OR (EntityName IS NULL AND @entityName IS NULL))
       AND (EntityID = @entityId OR (EntityID IS NULL AND @entityId IS NULL))
       AND IsDemo = 0 AND ExtractionStatus IN ('Pending', 'Submitted') AND SupersededByExtractionID IS NULL
     ORDER BY CreatedAt DESC, ID DESC;
-IF NOT EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WITH (UPDLOCK, HOLDLOCK) WHERE ID = @localId)
-INSERT dbo.AIDocumentExtraction (ID, RequestedDocumentTypeCode, RequestedShippingLineCode, Reprocess, EntityName, EntityID,
+IF NOT EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WITH (UPDLOCK, HOLDLOCK) WHERE ID = @localId)
+INSERT dbo.AIDocumentExtractions (ID, RequestedDocumentTypeCode, RequestedShippingLineCode, Reprocess, EntityName, EntityID,
                         StoredFileName, OriginalFileName, FileSha256, CreatedByUserID, IsDemo, ResolvedDocumentTypeCode, ResultType)
 VALUES (@localId, @documentTypeCode, @shippingLineCode, @reprocess, @entityName, @entityId,
         @storedFileName, @originalFileName, @fileSha256, @userId, @isDemo, NULL, NULL);
 IF @inflight IS NOT NULL AND @inflight <> @localId
-    UPDATE dbo.AIDocumentExtraction SET SupersededByExtractionID = @inflight, ExtractionStatus = 'Failed',
+    UPDATE dbo.AIDocumentExtractions SET SupersededByExtractionID = @inflight, ExtractionStatus = 'Failed',
         ErrorCode = 'DUPLICATE', CompletedAt = GETDATE()
     WHERE ID = @localId AND ExtractionStatus = 'Pending';
 COMMIT TRANSACTION;";
@@ -227,7 +227,7 @@ COMMIT TRANSACTION;";
 
         public static Guid ResolveLocalId(Guid localId, bool isDemo)
         {
-            const string sql = "SELECT COALESCE(SupersededByExtractionID, ID) FROM dbo.AIDocumentExtraction "
+            const string sql = "SELECT COALESCE(SupersededByExtractionID, ID) FROM dbo.AIDocumentExtractions "
                 + "WHERE ID = @localId AND IsDemo = @isDemo;";
             return Execute(sql, command =>
             {
@@ -264,7 +264,7 @@ COMMIT TRANSACTION;";
         {
             const string sql = @"
 DECLARE @claimToken uniqueidentifier = NEWID();
-UPDATE TOP (@batchSize) dbo.AIDocumentExtraction
+UPDATE TOP (@batchSize) dbo.AIDocumentExtractions
 SET LastCheckedAt = GETDATE(), ClaimToken = @claimToken
 OUTPUT inserted.ID, inserted.ExtractionStatus, inserted.RemoteJobId, inserted.RemoteRunNo, inserted.ClaimToken,
        inserted.StoredFileName, inserted.RequestedDocumentTypeCode, inserted.RequestedShippingLineCode, inserted.Reprocess
@@ -298,16 +298,16 @@ WHERE (@localId IS NULL OR ID = @localId) AND IsDemo = @isDemo
             string changesJson = null)
         {
             string sql = BindRunSql + @"
-UPDATE dbo.AIDocumentExtraction
+UPDATE dbo.AIDocumentExtractions
 SET ExtractionStatus = 'Submitted', RemoteJobId = @remoteJobId, RemoteRunNo = @runNo, PageCount = @pageCount,
     -- A retry of this ID retains its decision; another local binding means reuse.
     RunReason = CASE WHEN RemoteJobId = @remoteJobId AND RemoteRunNo = @runNo THEN RunReason
-        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction other
+        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions other
             WHERE other.RemoteJobId = @remoteJobId AND other.RemoteRunNo = @runNo
               AND other.ID <> @localId) THEN NULL ELSE @runReason END,
     ChangesJson = CASE WHEN @rereadSkipped = 1 THEN @changesJson
         WHEN RemoteJobId = @remoteJobId AND RemoteRunNo = @runNo THEN ChangesJson
-        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction other
+        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions other
             WHERE other.RemoteJobId = @remoteJobId AND other.RemoteRunNo = @runNo
               AND other.ID <> @localId) THEN NULL ELSE @changesJson END,
     SubmittedAt = GETDATE(), SubmitAttempts = SubmitAttempts + 1, NextSubmitAt = NULL, ClaimToken = NULL,
@@ -315,10 +315,10 @@ SET ExtractionStatus = 'Submitted', RemoteJobId = @remoteJobId, RemoteRunNo = @r
 WHERE ID = @localId AND ExtractionStatus = 'Pending' AND ClaimToken = @claimToken
   AND SupersededByExtractionID IS NULL;
 -- A skipped re-read belongs to this submission even when it aliases an older result.
-UPDATE dbo.AIDocumentExtraction SET ChangesJson = @changesJson
+UPDATE dbo.AIDocumentExtractions SET ChangesJson = @changesJson
 WHERE ID = @localId AND SupersededByExtractionID IS NOT NULL AND @rereadSkipped = 1
   AND ExtractionStatus <> 'Cancelled';
-SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction
+SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions
     WHERE ID = @localId AND ExtractionStatus = 'Cancelled') THEN 1 ELSE 0 END;
 COMMIT TRANSACTION;";
             bool cancelled = Execute(sql, command =>
@@ -350,7 +350,7 @@ COMMIT TRANSACTION;";
             int? retryAfterSeconds)
         {
             const string sql = @"
-UPDATE dbo.AIDocumentExtraction
+UPDATE dbo.AIDocumentExtractions
 SET SubmitAttempts = SubmitAttempts + @countsAsAttempt,
     ExtractionStatus         = CASE WHEN @permanent = 1 OR SubmitAttempts + @countsAsAttempt >= 10 THEN 'Failed'
                           ELSE 'Pending' END,
@@ -398,7 +398,7 @@ WHERE ID = @localId AND ExtractionStatus = 'Pending' AND ClaimToken = @claimToke
             string sql = BindRunSql + @"
 -- Binding updates are counted separately to preserve the original return value.
 DECLARE @updated TABLE (ID uniqueidentifier PRIMARY KEY);
-UPDATE dbo.AIDocumentExtraction
+UPDATE dbo.AIDocumentExtractions
 SET ExtractionStatus       = CASE WHEN @status = 'Completed' THEN 'Completed' ELSE 'Failed' END,
     RemoteJobId  = COALESCE(RemoteJobId, @remoteJobId),
     RemoteRunNo  = COALESCE(RemoteRunNo, @runNo),
@@ -406,13 +406,13 @@ SET ExtractionStatus       = CASE WHEN @status = 'Completed' THEN 'Completed' EL
     BillsStatus = @billsStatus, BillsExpectedCount = @billsExpectedCount,
     -- Bound rows keep the C3 decision, including NULL for reuse. C5 can bind before POST returns.
     RunReason = CASE WHEN RemoteRunNo IS NOT NULL THEN RunReason
-        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction other
+        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions other
             WHERE other.RemoteJobId = @remoteJobId AND other.RemoteRunNo = @runNo
-              AND other.ID <> dbo.AIDocumentExtraction.ID) THEN NULL ELSE @runReason END,
+              AND other.ID <> dbo.AIDocumentExtractions.ID) THEN NULL ELSE @runReason END,
     ChangesJson = CASE WHEN RemoteRunNo IS NOT NULL THEN ChangesJson
-        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction other
+        WHEN EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions other
             WHERE other.RemoteJobId = @remoteJobId AND other.RemoteRunNo = @runNo
-              AND other.ID <> dbo.AIDocumentExtraction.ID) THEN NULL ELSE @changesJson END,
+              AND other.ID <> dbo.AIDocumentExtractions.ID) THEN NULL ELSE @changesJson END,
     ResolvedDocumentTypeCode = @resolvedType,
     ResultType = @resultType,
     ErrorCode    = @errorCode,
@@ -483,7 +483,7 @@ SELECT @bindingCount + @outcomeCount;";
         // Releases a claim without changing the document when a refresh finds the run still in progress.
         public static void Release(ClaimedRow row)
         {
-            const string sql = "UPDATE dbo.AIDocumentExtraction SET ClaimToken = NULL "
+            const string sql = "UPDATE dbo.AIDocumentExtractions SET ClaimToken = NULL "
                 + "WHERE ID = @localId AND ClaimToken = @claimToken AND ExtractionStatus IN ('Pending', 'Submitted');";
             Execute(sql, command =>
             {
@@ -497,7 +497,7 @@ SELECT @bindingCount + @outcomeCount;";
         public static bool Cancel(Guid localId, string entityName, long entityId, bool isDemo)
         {
             const string sql = @"
-UPDATE dbo.AIDocumentExtraction
+UPDATE dbo.AIDocumentExtractions
 SET ExtractionStatus = 'Cancelled', ErrorCode = 'CANCELLED', CompletedAt = GETDATE(), NextSubmitAt = NULL
 WHERE ID = @localId AND EntityName = @entityName AND EntityID = @entityId AND IsDemo = @isDemo
   AND RequestedDocumentTypeCode IN ('BL', 'AUTO') AND SupersededByExtractionID IS NULL
@@ -527,23 +527,23 @@ BEGIN TRANSACTION;
 DECLARE @document TABLE (ID uniqueidentifier PRIMARY KEY);
 INSERT @document
 SELECT TOP (1) ID
-FROM dbo.AIDocumentExtraction WITH (HOLDLOCK)
+FROM dbo.AIDocumentExtractions WITH (HOLDLOCK)
 WHERE EntityName = @entityName AND EntityID = @entityId
   AND SupersededByExtractionID IS NULL AND IsDemo = @isDemo
   AND ((@allDialogTypes = 1 AND RequestedDocumentTypeCode IN ('BL', 'AUTO')) OR (@allDialogTypes = 0 AND RequestedDocumentTypeCode = @documentTypeCode))
   AND (@localId IS NULL OR ID = @localId OR ID =
-      (SELECT SupersededByExtractionID FROM dbo.AIDocumentExtraction WITH (HOLDLOCK) WHERE ID = @localId
+      (SELECT SupersededByExtractionID FROM dbo.AIDocumentExtractions WITH (HOLDLOCK) WHERE ID = @localId
        AND EntityName = @entityName AND EntityID = @entityId AND IsDemo = @isDemo))
 ORDER BY CreatedAt DESC, ID DESC;
 SELECT TOP (1) ID, ExtractionStatus, OriginalFileName, PageCount, ErrorCode, ErrorMessage, ResultJson, NextSubmitAt,
        SubmitAttempts, CreatedAt, CompletedAt, ResolvedDocumentTypeCode, ResultType,
        -- An alias serves the owner's result, but did not cause its run.
        CASE WHEN ID = @localId THEN RunReason END AS RunReason,
-       COALESCE((SELECT source.ChangesJson FROM dbo.AIDocumentExtraction source
-           WHERE source.ID = @localId AND source.SupersededByExtractionID = dbo.AIDocumentExtraction.ID
+       COALESCE((SELECT source.ChangesJson FROM dbo.AIDocumentExtractions source
+           WHERE source.ID = @localId AND source.SupersededByExtractionID = dbo.AIDocumentExtractions.ID
              AND source.IsDemo = @isDemo AND source.EntityName = @entityName AND source.EntityID = @entityId),
            CASE WHEN ID = @localId THEN ChangesJson END) AS ChangesJson, BillsStatus, BillsExpectedCount
-FROM dbo.AIDocumentExtraction WITH (HOLDLOCK)
+FROM dbo.AIDocumentExtractions WITH (HOLDLOCK)
 WHERE ID IN (SELECT ID FROM @document);
 SELECT b.BillIndex, b.BillJson, b.BillWithConfidenceJson
 FROM dbo.AIDocumentBills b JOIN @document d ON d.ID = b.AIDocumentExtractionID ORDER BY b.BillIndex;
@@ -584,7 +584,7 @@ COMMIT TRANSACTION;";
             });
         }
 
-        // Company-wide: AIDocumentExtraction has no branch scope. Users.Name is the existing display name.
+        // Company-wide: AIDocumentExtractions has no branch scope. Users.Name is the existing display name.
         public static object[] Recent(bool isDemo)
         {
             const string sql = @"
@@ -592,13 +592,13 @@ SELECT TOP (20) d.OriginalFileName, d.PageCount, u.Name AS CreatorName, d.Create
        CAST(CASE WHEN d.ExtractionStatus = 'Failed' AND d.ErrorCode = 'DUPLICATE' AND d.SupersededByExtractionID IS NOT NULL THEN 1 ELSE 0 END AS bit) AS IsDuplicate,
        o.ExtractionStatus AS OwnerStatus, o.PageCount AS OwnerPageCount,
        CAST(CASE WHEN d.SupersededByExtractionID IS NULL AND d.RemoteJobId IS NOT NULL AND EXISTS (
-            SELECT 1 FROM dbo.AIDocumentExtraction e
+            SELECT 1 FROM dbo.AIDocumentExtractions e
             WHERE e.RemoteJobId = d.RemoteJobId AND e.RemoteRunNo = d.RemoteRunNo AND e.IsDemo = d.IsDemo
               AND e.ID <> d.ID AND e.SupersededByExtractionID IS NULL AND e.ExtractionStatus <> 'Cancelled'
               AND (e.CreatedAt < d.CreatedAt OR (e.CreatedAt = d.CreatedAt AND e.ID < d.ID)))
             THEN 1 ELSE 0 END AS bit) AS IsShared
-FROM dbo.AIDocumentExtraction d LEFT JOIN dbo.Users u ON u.ID = d.CreatedByUserID
-LEFT JOIN dbo.AIDocumentExtraction o ON o.ID = d.SupersededByExtractionID
+FROM dbo.AIDocumentExtractions d LEFT JOIN dbo.Users u ON u.ID = d.CreatedByUserID
+LEFT JOIN dbo.AIDocumentExtractions o ON o.ID = d.SupersededByExtractionID
     AND d.ExtractionStatus = 'Failed' AND d.ErrorCode = 'DUPLICATE'
     AND o.IsDemo = d.IsDemo AND o.SupersededByExtractionID IS NULL
     AND (o.EntityName = d.EntityName OR (o.EntityName IS NULL AND d.EntityName IS NULL))
@@ -637,7 +637,7 @@ ORDER BY d.CreatedAt DESC, d.ID DESC;";
         // An orphan copy has no row in either mode.
         public static bool CopyHasRow(Guid localId)
         {
-            const string sql = "SELECT COUNT(*) AS Rows FROM dbo.AIDocumentExtraction WHERE ID = @localId;";
+            const string sql = "SELECT COUNT(*) AS Rows FROM dbo.AIDocumentExtractions WHERE ID = @localId;";
             return Execute(sql, command =>
             {
                 Add(command, "@localId", SqlDbType.UniqueIdentifier, localId);
@@ -651,7 +651,7 @@ ORDER BY d.CreatedAt DESC, d.ID DESC;";
         {
             const string due = @"
 SELECT ID, StoredFileName, CreatedAt
-FROM dbo.AIDocumentExtraction
+FROM dbo.AIDocumentExtractions
 WHERE StoredFileDeletedAt IS NULL
   AND (   (ExtractionStatus = 'Completed' AND CompletedAt < DATEADD(day,  -7, GETDATE()))
        OR (ExtractionStatus = 'Failed'    AND CompletedAt < DATEADD(day, -30, GETDATE())));";
@@ -679,7 +679,7 @@ WHERE StoredFileDeletedAt IS NULL
                     }
 
                     const string sql =
-                        "UPDATE dbo.AIDocumentExtraction SET StoredFileDeletedAt = GETDATE() WHERE ID = @localId;";
+                        "UPDATE dbo.AIDocumentExtractions SET StoredFileDeletedAt = GETDATE() WHERE ID = @localId;";
                     Execute(sql, command =>
                     {
                         Add(command, "@localId", SqlDbType.UniqueIdentifier, row.LocalId);
@@ -703,7 +703,7 @@ WHERE StoredFileDeletedAt IS NULL
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 DECLARE @purged TABLE (ID uniqueidentifier PRIMARY KEY);
-UPDATE dbo.AIDocumentExtraction
+UPDATE dbo.AIDocumentExtractions
 SET ResultJson = NULL, ResultPurgedAt = GETDATE(), BillsStatus = NULL, BillsExpectedCount = NULL
 OUTPUT inserted.ID INTO @purged
 WHERE ResultJson IS NOT NULL AND CompletedAt < DATEADD(month, -@retentionMonths, GETDATE());
@@ -725,7 +725,7 @@ COMMIT TRANSACTION;";
                 bool retryFailed = DateTime.UtcNow.Date > _lastFailedBillsRetryUtc.Date;
                 const string due = @"
 SELECT TOP (20) ID, ResultJson, BillsStatus
-FROM dbo.AIDocumentExtraction
+FROM dbo.AIDocumentExtractions
 WHERE ExtractionStatus = 'Completed' AND ResultJson IS NOT NULL AND ResultPurgedAt IS NULL
   AND (BillsStatus IS NULL OR (@retryFailed = 1 AND BillsStatus = 'Failed'))
 ORDER BY CreatedAt, ID;";

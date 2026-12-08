@@ -37,8 +37,8 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             {
                 command.CommandText = @"
 SELECT d.ID, d.ExtractionStatus, d.BillsStatus, d.ResultType, d.EntityName, d.EntityID
-FROM dbo.AIDocumentExtraction requested
-JOIN dbo.AIDocumentExtraction d ON d.ID = COALESCE(requested.SupersededByExtractionID, requested.ID)
+FROM dbo.AIDocumentExtractions requested
+JOIN dbo.AIDocumentExtractions d ON d.ID = COALESCE(requested.SupersededByExtractionID, requested.ID)
 WHERE requested.ID = @DocumentReviewId AND requested.IsDemo = @IsDemo AND d.IsDemo = @IsDemo;";
                 AddDocumentParameters(command, extractionId);
                 connection.Open();
@@ -70,7 +70,7 @@ WHERE requested.ID = @DocumentReviewId AND requested.IsDemo = @IsDemo AND d.IsDe
                     AddDocumentParameters(command, extractionId);
                     // Serialize starts for this extraction; confirmed bill rows are never reinitialised.
                     command.CommandText = @"
-SELECT ID FROM dbo.AIDocumentExtraction WITH (UPDLOCK, HOLDLOCK)
+SELECT ID FROM dbo.AIDocumentExtractions WITH (UPDLOCK, HOLDLOCK)
 WHERE ID = @DocumentReviewId AND IsDemo = @IsDemo AND ExtractionStatus <> 'Cancelled';";
                     if (command.ExecuteScalar() == null)
                         throw new DocumentReviewException(DocumentReviewFailure.NotFound,
@@ -85,7 +85,7 @@ WHERE ID = @DocumentReviewId AND IsDemo = @IsDemo AND ExtractionStatus <> 'Cance
                     });
                     command.Parameters.Add("@UserId", SqlDbType.Int).Value = actingUserId;
                     command.CommandText = @"
-UPDATE dbo.AIDocumentExtraction
+UPDATE dbo.AIDocumentExtractions
 SET ReviewContextJson = @ContextJson, ReviewOwnerUserID = COALESCE(ReviewOwnerUserID, @UserId)
 WHERE ID = @DocumentReviewId AND IsDemo = @IsDemo AND ExtractionStatus <> 'Cancelled';";
                     command.ExecuteNonQuery();
@@ -99,7 +99,7 @@ UPDATE dbo.AIDocumentBills
 SET ReviewStatus = 1, ReferenceResolutionsJson = '[]', IssuesJson = @Issues,
     UpdatedBy = @UserId, UpdatedAt = @UpdatedAt
 WHERE ID = @BillReviewId AND AIDocumentExtractionID = @DocumentReviewId AND ReviewStatus = 0
-  AND EXISTS (SELECT 1 FROM dbo.AIDocumentExtraction WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled');";
+  AND EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled');";
                             update.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = bill.BillReviewId;
                             update.Parameters.Add("@DocumentReviewId", SqlDbType.UniqueIdentifier).Value = extractionId;
                             update.Parameters.Add("@Issues", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(GetInitialReviewIssues(bill));
@@ -138,7 +138,7 @@ b.CompletedBy, b.CompletedAt, b.OperationID AS CreatedOperationID";
                 command.Transaction = transaction;
                 command.CommandText = "SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE d.ID = @DocumentReviewId AND d.IsDemo = @IsDemo
 ORDER BY b.BillIndex;";
                 AddDocumentParameters(command, extractionId);
@@ -161,7 +161,7 @@ ORDER BY b.BillIndex;";
             {
                 command.CommandText = "SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId AND d.IsDemo = @IsDemo;";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = billReviewId;
                 command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
@@ -183,12 +183,12 @@ WHERE b.ID = @BillReviewId AND d.IsDemo = @IsDemo;";
 SELECT d.EntityID, d.ReviewContextJson,
        (SELECT COUNT(*) FROM dbo.AIDocumentBills b
         WHERE b.AIDocumentExtractionID = d.ID AND b.ReviewStatus >= 1) AS TotalCount
-FROM dbo.AIDocumentExtraction d
+FROM dbo.AIDocumentExtractions d
 WHERE d.ID = @DocumentReviewId AND d.IsDemo = @IsDemo;
 
 SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE d.ID = @DocumentReviewId AND d.IsDemo = @IsDemo AND b.ReviewStatus >= 1
 ORDER BY b.BillIndex
 OFFSET @Skip ROWS FETCH NEXT @PageSize ROWS ONLY;";
@@ -246,7 +246,7 @@ OFFSET @Skip ROWS FETCH NEXT @PageSize ROWS ONLY;";
                 command.CommandText = @"
 SELECT b.ReferenceResolutionsJson
 FROM dbo.AIDocumentBills b WITH (UPDLOCK)
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
   AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.IsDemo = @IsDemo AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
@@ -276,7 +276,7 @@ OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
        inserted.IssuesJson, inserted.ReferencesConfirmedBy, inserted.ReferencesConfirmedAt,
        inserted.CompletedBy, inserted.CompletedAt, inserted.OperationID AS CreatedOperationID
 FROM dbo.AIDocumentBills b
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
   AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.IsDemo = @IsDemo AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
@@ -329,7 +329,7 @@ OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
        inserted.IssuesJson, inserted.ReferencesConfirmedBy, inserted.ReferencesConfirmedAt,
        inserted.CompletedBy, inserted.CompletedAt, inserted.OperationID AS CreatedOperationID
 FROM dbo.AIDocumentBills b
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
   AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.IsDemo = @IsDemo AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
@@ -501,7 +501,7 @@ VALUES (@PortID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @CreatedAt
                 command.CommandText = @"
 SELECT b.ID
 FROM dbo.AIDocumentBills b
-JOIN dbo.AIDocumentExtraction d ON d.ID = b.AIDocumentExtractionID
+JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId AND d.IsDemo = @IsDemo;";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = billReviewId;
                 command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;

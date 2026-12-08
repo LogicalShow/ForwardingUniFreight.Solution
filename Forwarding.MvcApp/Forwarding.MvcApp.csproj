@@ -4013,8 +4013,7 @@
     <Content Include="Views\Administration\Settings\_LinkeUserWithAccounts.cshtml" />
     <Content Include="Views\MasterData\Others\_ModalVessels.cshtml" />
     <Content Include="Views\PS\PS_Reports\_PS_PurchasingOrdersNewFollowUP.cshtml" />
-    <None Include="Models\Operations\Operations\BillWorkflow\Sql\CreatePortAliases.sql" />
-    <None Include="Models\Operations\Operations\BillWorkflow\Sql\AddBillCompletion.sql" />
+    <None Include="Models\Operations\Operations\BillWorkflow\Sql\InstallBillWorkflow.sql" />
     <None Include="Web.Debug.config">
       <DependentUpon>Web.config</DependentUpon>
     </None>

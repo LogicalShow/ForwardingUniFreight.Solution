@@ -97,8 +97,46 @@
         #DocAiExtractModal .docai-review-pager .pagination { margin:0; }
         #DocAiExtractModal .docai-review-search { max-width:500px; }
         /* Matching steps: the value read from the B/L, set apart from the match result (theme panel colours, primary accent). */
-        #DocAiExtractModal .docai-review-source { margin-bottom:14px; padding:10px 14px; background:#f5f5f5; border:1px solid #e8e8e8; border-left:3px solid #428bca; border-radius:2px; }
-        #DocAiExtractModal .docai-review-source-value { margin-top:2px; font-size:16px; font-weight:bold; color:#333; overflow-wrap:anywhere; cursor:text; -webkit-user-select:all; -ms-user-select:all; user-select:all; }
-        #DocAiExtractModal .docai-review-copy { margin:-4px -8px 0 8px; }
+        #DocAiExtractModal .docai-review-source { margin-bottom:14px; padding:6px 12px; line-height:22px; background:#f5f5f5; border:1px solid #e8e8e8; border-radius:2px; }
+        #DocAiExtractModal .docai-review-source-value { font-size:13px; font-weight:bold; color:#333; overflow-wrap:anywhere; cursor:text; -webkit-user-select:all; -ms-user-select:all; user-select:all; }
+        /* Readability (WCAG AA 4.5:1). Muted text in this dialog: #6f6f6f is 5.0:1 on white and 4.6:1 on #f5f5f5
+           (the theme's #979797 is 2.9:1 / 2.7:1). The found box uses Bootstrap's darker info blue #31708f (4.5:1 on
+           #d9edf7; the theme's #3a87ad is 3.3:1) at the body size (the theme's .alert is 85%), with the matched record
+           as its main line. */
+        #DocAiExtractModal .text-muted { color:#6f6f6f; }
+        #DocAiExtractModal .docai-review-found { color:#31708f; font-size:13px; padding:12px 12px; }
+        #DocAiExtractModal .docai-review-found-icon { margin:2px 10px 0 0; font-size:18px; line-height:1; }
+        #DocAiExtractModal .docai-review-found-text { overflow:hidden; line-height:18px; }
+        #DocAiExtractModal .docai-review-found-title { font-size:13px; font-weight:bold; }
+        #DocAiExtractModal .docai-review-found-name { margin-top:8px; font-size:13px; font-weight:bold; color:#333; overflow-wrap:anywhere; }
+        /* Complete's success message: body size (the theme's .alert is 85%) in Bootstrap's darker success green (#3c763d, 4.9:1 on #dff0d8). */
+        #DocAiExtractModal .docai-review-done { color:#3c763d; font-size:13px; padding:12px; }
+        #DocAiExtractModal .docai-review-done:focus { outline:none; }   /* focused only so it is announced and reached after Complete */
+        #DocAiExtractModal .docai-status-spinner { color:#3276b1; }   /* reading status spinner: the theme's dark primary blue */
+        /* Phase 3: a field changed by resolving, label and value highlighted together in a softer tint of the theme info blue (#f0f7fc / #c9e2f0), with rounder corners.
+           Border + padding are taken back by negative margins, so its text stays where an unchanged field's would be. */
+        #DocAiExtractModal .docai-review-changed { flex:1 0 auto; margin:-5px -10px 5px; padding:4px 9px; background:#f0f7fc; border:1px solid #c9e2f0; border-radius:6px; }
+        #DocAiExtractModal .docai-review-changed > p { margin-bottom:0; }
+        #DocAiExtractModal .docai-review-changed .label { margin-left:6px; vertical-align:1px; }
+        #DocAiExtractModal .docai-review-label { margin-bottom:4px; }
+        /* Equal heights: the fields of one row stretch to the tallest. */
+        #DocAiExtractModal .docai-review-row > div, #DocAiExtractModal .docai-review-parties > div { display:flex; flex-direction:column; }
+        #DocAiExtractModal .docai-review-parties > div:nth-child(5) { display:block; }
+        @@media (min-width:768px) {
+            /* Voyage & Routing (left) as tall as Cargo Details + Freight & Terms (right): both columns stretch to the row,
+               and the left card fills its column (its bottom margin matches the right column's last card). */
+            #DocAiExtractModal .docai-review-cols { display:flex; }
+            #DocAiExtractModal .docai-review-cols:before, #DocAiExtractModal .docai-review-cols:after { display:none; }
+            #DocAiExtractModal .docai-review-cols > div:first-child { display:flex; flex-direction:column; }
+            #DocAiExtractModal .docai-review-cols > div:first-child > .panel { flex:1 0 auto; }
+            #DocAiExtractModal .docai-review-row { display:flex; flex-wrap:wrap; }
+            #DocAiExtractModal .docai-review-row:before, #DocAiExtractModal .docai-review-row:after { display:none; }
+            #DocAiExtractModal .docai-review-parties { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); grid-column-gap:30px; }
+            #DocAiExtractModal .docai-review-parties > :nth-child(1) { grid-column:1; grid-row:1; }
+            #DocAiExtractModal .docai-review-parties > :nth-child(2) { grid-column:1; grid-row:2; }
+            #DocAiExtractModal .docai-review-parties > :nth-child(3) { grid-column:2; grid-row:1; }
+            #DocAiExtractModal .docai-review-parties > :nth-child(4) { grid-column:2; grid-row:2; }
+            #DocAiExtractModal .docai-review-parties > :nth-child(5) { grid-column:3; grid-row:1 / span 2; }
+        }
     </style>
 }

@@ -132,13 +132,20 @@ function DocAiReview_Element(doc) {
         mark.setAttribute("aria-label", mark.title);   // icon only: the text is in the hover / screen-reader label
         return mark;
     }
-    function value(parent, label, text, className, info) {
-        var box = node("div", null, className || "col-sm-6"), mark = lowMark(info);
-        var caption = node("div", label, "text-muted text-sm"); if (mark) caption.appendChild(mark);
-        box.appendChild(caption);
-        box.appendChild(node("p", text == null || String(text).trim() == "" ? "—" : text, "font-bold docai-review-value"));
+    // original (Phase 3 only): the value read from the B/L when text is the resolved record. When the two differ the
+    // field is marked Passed and its label and value are highlighted together; the read confidence no longer applies to it.
+    function value(parent, label, text, className, info, original) {
+        var changed = original !== undefined && plain(original).toUpperCase() != plain(text).toUpperCase();
+        var box = node("div", null, className || "col-sm-6"), mark = changed ? null : lowMark(info);
+        var field = changed ? node("div", null, "docai-review-changed") : box;
+        var caption = node("div", label, "text-muted text-sm docai-review-label"); if (mark) caption.appendChild(mark);
+        if (changed) caption.appendChild(node("span", "Passed", "label label-info"));
+        field.appendChild(caption);
+        field.appendChild(node("p", plain(text) == "" ? "—" : text, "font-bold docai-review-value"));
+        if (changed) box.appendChild(field);
         parent.appendChild(box); return box;
     }
+    function plain(text) { return text == null ? "" : String(text).trim(); }
     function footer(index, buttons) {
         var bar = node("div", null, "clearfix m-t-sm docai-review-footer");
         bar.appendChild(node("span", "Showing BL " + (index + 1) + " of " + bills.length, "pull-left text-muted text-sm m-t-xs"));
@@ -239,14 +246,19 @@ function DocAiReview_Element(doc) {
     // items: [[label, text, info], ...]
     function pairs(parent, items) {
         for (var i = 0; i < items.length; i += 2) {
-            var row = node("div", null, "row");
-            items.slice(i, i + 2).forEach(function (f) { value(row, f[0], f[1], null, f[2]); });
+            var row = node("div", null, "row docai-review-row");
+            items.slice(i, i + 2).forEach(function (f) { value(row, f[0], f[1], null, f[2], f[3]); });
             parent.appendChild(row);
         }
     }
 
-    function billDetails(parent, b) {
+    // resolved (Phase 3): the matched records' names by field (shipperName, consigneeName, portOfLoading,
+    // portOfDischarge). Those fields show the resolved name, with the B/L value as the original to compare.
+    function billDetails(parent, b, resolved) {
         var info = b.fieldInfo || {};   // per field: { confidence, page }
+        resolved = resolved || {};
+        function shown(key) { return resolved[key] != null ? resolved[key] : b[key]; }
+        function original(key) { return resolved[key] != null ? b[key] : undefined; }
         var strip = node("section", null, "panel panel-default"), body = node("div", null, "panel-body clearfix");
         var title = node("h4", null, "pull-left m-t-sm");
         title.appendChild(node("i", null, "fa fa-file-text-o")); title.appendChild(document.createTextNode(" Bill of Lading Details"));
@@ -255,26 +267,29 @@ function DocAiReview_Element(doc) {
         value(ids, "BL number", b.blNumber, "col-xs-7", info.blNumber); value(ids, "Date of issue", b.issueDate, "col-xs-5", info.issueDate);
         body.appendChild(ids); strip.appendChild(body); parent.appendChild(strip);
 
-        // Parties across the full width: Shipper | Consignee | Notify parties, each column stacking its own name and
-        // address, so long text only makes its own column taller and never moves a field to another column.
-        var parties = node("div", null, "row"), shipper = node("div", null, "col-sm-4"), consignee = node("div", null, "col-sm-4"), notify = node("div", null, "col-sm-4");
-        value(shipper, "Shipper", b.shipperName, "docai-review-field", info.shipperName);
-        value(shipper, "Shipper address", b.shipperAddress, "docai-review-field", info.shipperAddress);
-        value(consignee, "Consignee", b.consigneeName, "docai-review-field", info.consigneeName);
-        value(consignee, "Consignee address", b.consigneeAddress, "docai-review-field", info.consigneeAddress);
-        notifyBlock(notify, notifyParties(b.notifyParty), info.notifyParty);
-        parties.appendChild(shipper); parties.appendChild(consignee); parties.appendChild(notify);
+        // Parties across the full width: Shipper | Consignee | Notify parties. A grid (.docai-review-parties) puts the
+        // names on one line and the addresses on the next, so Shipper and Consignee are always the same height (and so
+        // are their addresses) however the text wraps; the notify parties take the third column. Below 768px the
+        // fields stack in this order: shipper, its address, consignee, its address, notify parties.
+        var parties = node("div", null, "docai-review-parties");
+        value(parties, "Shipper", shown("shipperName"), "docai-review-field", info.shipperName, original("shipperName"));
+        value(parties, "Shipper address", b.shipperAddress, "docai-review-field", info.shipperAddress);
+        value(parties, "Consignee", shown("consigneeName"), "docai-review-field", info.consigneeName, original("consigneeName"));
+        value(parties, "Consignee address", b.consigneeAddress, "docai-review-field", info.consigneeAddress);
+        notifyBlock(parties, notifyParties(b.notifyParty), info.notifyParty);
         panel(parent, "Parties").appendChild(parties);
 
-        // Then Voyage & Routing on the left, Cargo Details and Freight & Terms stacked on the right.
-        var row2 = node("div", null, "row"), left2 = node("div", null, "col-sm-6"), right2 = node("div", null, "col-sm-6");
+        // Then Voyage & Routing on the left, Cargo Details and Freight & Terms stacked on the right;
+        // the left card stretches to the height of the two right cards together (.docai-review-cols).
+        var row2 = node("div", null, "row docai-review-cols"), left2 = node("div", null, "col-sm-6"), right2 = node("div", null, "col-sm-6");
         pairs(panel(left2, "Voyage & Routing"), [["Vessel name", b.vesselName, info.vesselName], ["Voyage no.", b.voyageNumber, info.voyageNumber],
-            ["Port of loading", b.portOfLoading, info.portOfLoading], ["Port of discharge", b.portOfDischarge, info.portOfDischarge],
+            ["Port of loading", shown("portOfLoading"), info.portOfLoading, original("portOfLoading")],
+            ["Port of discharge", shown("portOfDischarge"), info.portOfDischarge, original("portOfDischarge")],
             ["Booking number", b.bookingNumber, info.bookingNumber]]);
-        var cargo = node("div", null, "row");
+        var cargo = node("div", null, "row docai-review-row");
         value(cargo, "HS code", b.hsCode, "col-sm-4", info.hsCode); value(cargo, "Packages", b.packages, "col-sm-4", info.packages); value(cargo, "Gross weight", b.grossWeight, "col-sm-4", info.grossWeight);
         panel(right2, "Cargo Details").appendChild(cargo);
-        var terms = node("div", null, "row");
+        var terms = node("div", null, "row docai-review-row");
         value(terms, "Freight terms", b.freightTerms, null, info.freightTerms);
         panel(right2, "Freight & Terms").appendChild(terms);
         row2.appendChild(left2); row2.appendChild(right2); parent.appendChild(row2);
@@ -420,6 +435,7 @@ function DocAiReview_Element(doc) {
     // earlier choice; an unchanged choice is not sent again. The method must agree with the service's current match:
     // its own method for "found", SuggestedSelection for a closest match, ManualSelection for a search pick.
     function saveStep(index, n, done) {
+        if (finished(bills[index])) { done(); return; }   // confirmed: the steps are only looked at, nothing is saved
         var s = DocAiReview_Steps[n], bill = bills[index], c = choice(index, s), m = matching(bill, s);
         var method = c.how == "found" ? m.method : c.how == "suggested" ? "SuggestedSelection" : "ManualSelection";
         bill.saved = bill.saved || {};
@@ -545,44 +561,37 @@ function DocAiReview_Element(doc) {
         if (!(bill.matching || {})[s.key]) { resolveStep(index, s, function () { step(index, n); }); return; }   // match on the server first, then show
         clear(); top(); dialogFooter(false); uploadArea(false);
         var m = matching(bill, s), current = choice(index, s), continueButton = null;
-        if (m.mode == "found") { current.value = m.match; current.how = "found"; }   // a found step has no other choice
+        // A confirmed bill's steps are read-only: each shows its saved choice the way a found match is shown.
+        if (finished(bill) && current.value) m = jQuery.extend({}, m, { mode: "found", match: current.value });
+        else if (m.mode == "found") { current.value = m.match; current.how = "found"; }   // a found step has no other choice
         var extracted = m.searchValue || (s.source ? bill[s.source] : null);
-        function refresh() { if (continueButton) continueButton.disabled = !current.value; }
+        function refresh() { if (continueButton) continueButton.disabled = !current.value && !finished(bill); }   // confirmed: always move on
 
         var body = panel(root, (m.mode == "found" ? s.short : "Match " + s.title) + " · Step " + (n + 1) + " of " + DocAiReview_Steps.length, trail(n));
         // The value read from the B/L stands on its own, above the match result: larger and bold, selected whole with
-        // one click (user-select: all), with a Copy link. Styles: .docai-review-source in _ExtractWithAiModal.cshtml.
+        // one click (user-select: all) to copy. Styles: .docai-review-source in _ExtractWithAiModal.cshtml.
         var source = node("div", null, "docai-review-source clearfix");
-        if (extracted) {
-            var copy = button(source, "Copy", "fa-copy", "btn btn-link btn-sm pull-right docai-review-copy", function () {
-                function copied() { copy.lastChild.textContent = "Copied"; setTimeout(function () { copy.lastChild.textContent = "Copy"; }, 1500); }
-                // No clipboard API (older browsers, plain http) or it refused: select the value and copy the selection;
-                // the value stays selected either way, so Ctrl+C also works.
-                function fallback() {
-                    var range = document.createRange(); range.selectNodeContents(sourceValue);
-                    var selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
-                    try { if (document.execCommand("copy")) copied(); } catch (e) { }
-                }
-                try { navigator.clipboard.writeText(extracted).then(copied, fallback); } catch (e) { fallback(); }
-            });
-            copy.title = "Copy the text read from the B/L";
-        }
-        source.appendChild(node("div", "Read from the B/L \u00b7 " + (s.port ? s.title : m.sourceParty || s.title), "text-muted text-sm"));
-        var sourceValue = node("div", extracted || "\u2014", "docai-review-source-value");
+        // One line where it fits: the label, then the value beside it (a long value wraps under it).
+        source.appendChild(node("span", "Read from B/L \u00b7 " + (s.port ? s.title : m.sourceParty || s.title) + ":", "text-muted text-sm m-r-xs"));
+        var sourceValue = node("span", extracted || "\u2014", "docai-review-source-value");
         source.appendChild(sourceValue);
         body.appendChild(source);
         if (m.mode == "found") {
-            var found = node("div", null, "alert alert-info m-b-none");
-            var h = node("h4", null, "m-t-none"); h.appendChild(node("i", null, "fa fa-check-circle-o")); h.appendChild(document.createTextNode(" " + s.short + " found"));
-            found.appendChild(h);
-            found.appendChild(node("div", s.short + " name", "text-sm"));
-            found.appendChild(node("div", name(m.match), "font-bold"));
+            // The matched record is the main line; a short title says what it is (styles: .docai-review-found).
+            var found = node("div", null, "alert alert-info m-b-none docai-review-found");
+            // Compact: the check icon on the left, the title and the matched record beside it.
+            var icon = node("i", null, "fa fa-check-circle pull-left docai-review-found-icon"), text = node("div", null, "docai-review-found-text");
+            icon.setAttribute("aria-hidden", "true"); found.appendChild(icon);
+            text.appendChild(node("div", s.short + " found", "docai-review-found-title"));
+            text.appendChild(node("div", name(m.match), "docai-review-found-name"));
+            found.appendChild(text);
             body.appendChild(found);
         } else {
             var suggestions = m.mode == "suggestions" && m.candidates && m.candidates.length;
-            body.appendChild(node("h4", suggestions ? "No exact " + s.noun + " match found" : "No " + s.noun + " match found", "m-t-none"));
-            body.appendChild(node("p", (suggestions ? "No " + s.noun + " has the same name. Choose one of the closest " + s.plural + ", or choose None of these to search all " + s.plural + "."
-                               : "No " + s.noun + " is close to this name. Search all " + s.plural + " and select one to continue."), "text-muted"));
+            // Heading, one short line, then the options (Bootstrap .radio rows).
+            body.appendChild(node("h4", suggestions ? "No exact match found" : "No " + s.noun + " match found", "font-bold m-t-none m-b-xs"));
+            body.appendChild(node("p", suggestions ? "Choose the closest match or search all " + s.plural + "."
+                : "No " + s.noun + " is close to this name. Search all " + s.plural + " and select one to continue.", "text-muted"));
             var searchHost = node("div");
             function showSearch(on) {
                 while (searchHost.firstChild) searchHost.removeChild(searchHost.firstChild);
@@ -591,10 +600,10 @@ function DocAiReview_Element(doc) {
                 });
             }
             if (suggestions) {
-                body.appendChild(node("div", "Closest " + s.plural, "font-bold m-b-xs"));
-                var group = node("div", null, "docai-review-options");
+                body.appendChild(node("div", "Suggested matches", "font-bold m-t m-b-xs"));
+                var group = node("div", null, "docai-review-options m-l");
                 m.candidates.concat([null]).forEach(function (name, i) {
-                    var label = node("label", null, "m-l"), radio = node("input");
+                    var row = node("div", null, "radio"), label = node("label"), radio = node("input");
                     radio.type = "radio"; radio.name = "rbDocAiReview-" + s.key; radio.value = name == null ? "" : name.Id;
                     radio.checked = name == null ? current.how == "search" : current.how == "suggested" && !!current.value && current.value.Id == name.Id;   // a saved choice is a different object
                     radio.onchange = function () {
@@ -604,7 +613,7 @@ function DocAiReview_Element(doc) {
                         refresh();
                     };
                     label.appendChild(radio); label.appendChild(document.createTextNode(" " + (name == null ? "None of these – search all " + s.plural : (name.Name || name.LocalName || name.Id))));
-                    group.appendChild(label); group.appendChild(node("br"));
+                    row.appendChild(label); group.appendChild(row);
                 });
                 body.appendChild(group);
                 body.appendChild(searchHost);
@@ -632,8 +641,6 @@ function DocAiReview_Element(doc) {
         var b = bills[index];
         var confirmed = finished(b);   // Phase 2 done (Confirmed or Completed): read-only
         var body = panel(root, "Review · BL " + b.blNumber, trail(DocAiReview_Steps.length));
-        body.appendChild(node("p", confirmed ? "The references for this bill of lading are already confirmed."
-            : "Check the matches for this bill of lading, then confirm.", "text-muted"));
         var table = node("table", null, "table text-sm m-b-none"), head = node("thead"), tr = node("tr");
         ["", "From the B/L", "Selected", "How"].forEach(function (h) { tr.appendChild(node("th", h)); });
         head.appendChild(tr); table.appendChild(head);
@@ -647,11 +654,10 @@ function DocAiReview_Element(doc) {
             r.appendChild(how); tbody.appendChild(r);
         });
         body.appendChild(table);
-        body.appendChild(node("p", "Each match was saved when you continued. Confirm completes the references for this bill of lading.", "text-muted text-sm m-t-sm m-b-none"));
 
         // Review shows only the matches; the bill's details are on the next step (Phase 3).
         footer(index, function (right) {
-            button(right, "Back", null, "btn btn-default btn-sm", function () { if (confirmed) list(); else step(index, DocAiReview_Steps.length - 1); });
+            button(right, "Back", null, "btn btn-default btn-sm", function () { step(index, DocAiReview_Steps.length - 1); });   // the previous step (read-only once confirmed)
             // Already confirmed (reached with Back from Phase 3): the way forward is Phase 3 again, not Confirm.
             if (confirmed) { button(right, "Continue", null, "btn btn-primary btn-sm m-l-xs", function () { create(index); }); return; }
             var confirmButton = button(right, "Confirm", "fa-check", "btn btn-primary btn-sm m-l-xs", function () {
@@ -675,14 +681,20 @@ function DocAiReview_Element(doc) {
 
     // ---- phase 3: create the house B/L -------------------------------------------------------------------------
     // The bill of lading's details. Complete calls CompleteBill, which validates the bill and inserts the
-    // house B/L: "Successful" when it passes; otherwise the service's messages (and field issues) stay on this screen.
+    // house B/L: a success message when it passes (completed()); otherwise the service's messages (and field issues) stay on this screen.
     // CompleteBill on a bill that is already completed returns the same result, so a retry is safe.
     function create(index) {
         clear(); top(); dialogFooter(false); uploadArea(false);
         var b = bills[index];
-        billDetails(root, b);   // the bill of lading's details (moved here from Review), in place of a summary card
-        if (b.status == DocAiReview_CompletedStatus)   // reopened after Complete: done, nothing left to do here
-            root.insertBefore(node("div", "Successful", "alert alert-success"), root.firstChild);
+        // The bill of lading's details after resolving: the shipper, consignee and ports show the records chosen in
+        // the steps (a field that differs from the B/L is marked Passed and highlighted).
+        var resolved = {};
+        DocAiReview_Steps.forEach(function (s) {
+            var c = state.choices[index + "." + s.key];
+            if (c && c.value) resolved[s.source] = name(c.value);
+        });
+        billDetails(root, b, resolved);
+        if (b.status == DocAiReview_CompletedStatus) completed(b);   // reopened after Complete: done, nothing left to do here
         footer(index, function (right) {
             button(right, "Back", null, "btn btn-default btn-sm", function () { review(index); });
             if (b.status == DocAiReview_CompletedStatus) return;
@@ -690,11 +702,33 @@ function DocAiReview_Element(doc) {
                 jQuery(root).children(".alert").remove();   // an earlier attempt's message
                 request("CompleteBill", { BillReviewId: b.id, ExpectedVersion: b.version }, function (r) {
                     b.version = r.Version || b.version; b.status = r.ReviewStatus || b.status;
-                    root.insertBefore(node("div", "Successful", "alert alert-success"), root.firstChild);   // validation passed, house inserted
-                    complete.disabled = true; top();
+                    if (r.OperationCode) b.operationCode = r.OperationCode;
+                    var done = completed(b);   // validation passed, house inserted
+                    complete.disabled = true; top(); reveal(done);
                 }, false, function () { top(); });
             });
         });
+    }
+
+    // Complete succeeded: what happened (the house B/L exists now, with its code when the service gave it),
+    // in the theme's success alert, like the found card.
+    function completed(b) {
+        var box = node("div", null, "alert alert-success clearfix docai-review-done"), text = node("div", null, "docai-review-found-text");
+        var icon = node("i", null, "fa fa-check-circle pull-left docai-review-found-icon");
+        box.setAttribute("role", "status"); icon.setAttribute("aria-hidden", "true"); box.appendChild(icon);
+        text.appendChild(node("div", "House bill of lading created", "font-bold"));
+        text.appendChild(node("div", "B/L " + (b.blNumber || "") + " was added as a new house" + (b.operationCode ? " (" + b.operationCode + ")" : "")
+            + ".", "m-t-xs"));
+        box.appendChild(text);
+        root.insertBefore(box, root.firstChild);
+        return box;
+    }
+    // Bring the success message into view after Complete, whichever element scrolls (the dialog or the page), and
+    // move focus to it so keyboard and screen-reader users land on it too.
+    function reveal(box) {
+        box.setAttribute("tabindex", "-1");
+        try { box.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) { box.scrollIntoView(true); }
+        try { box.focus({ preventScroll: true }); } catch (e) { box.focus(); }
     }
 
     dialogFooter(false); uploadArea(true);

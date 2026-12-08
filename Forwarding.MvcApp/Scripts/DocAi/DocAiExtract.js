@@ -29,15 +29,28 @@ var DocAiExtract_LoadingStep = 0;
 var DocAiExtract_LoadingTimer = null;
 var DocAiUsage_Exhausted = false;       // page balance used up (DocAiUsage_Toolbar): Read stays disabled
 var DocAiExtract_FileSize = null;       // bytes of the chosen file, for the file card (unknown for a reopened document)
+var DocAiExtract_OperationID = null;    // the operation the dialog was last opened on (DocAiExtract_Open)
 
 function DocAiExtract_Open() {
     DocAiUsage_State();
-    DocAiExtract_Generation++;
     var pOperationID = $("#hOperationID").val();
     if (pOperationID == undefined || pOperationID == "" || pOperationID == "0") {
+        DocAiExtract_Generation++;
         swal("Sorry", "Save the operation first.");
         return;
     }
+    // Reopened on the same operation with the latest upload not on the server yet: a file chosen but not read, a
+    // file still uploading, or a Read that failed before the server took it. Keep that file on screen instead of
+    // going back to the operation's older document (Latest); an upload in progress is still shown when it answers.
+    var pending = DocAiExtract_Uploading || DocAiExtract_State == "chosen"
+        || (DocAiExtract_State == "failed" && !(DocAiExtract_Doc && DocAiExtract_Doc.localId));
+    if (pOperationID == DocAiExtract_OperationID && pending && document.getElementById("fileDocAi").files.length > 0) {
+        DocAiExtract_Render(DocAiExtract_State);
+        jQuery("#DocAiExtractModal").modal("show");
+        return;
+    }
+    DocAiExtract_OperationID = pOperationID;
+    DocAiExtract_Generation++;
     DocAiExtract_StopPolling();
     DocAiExtract_ClearFile();
     DocAiExtract_Doc = null;
@@ -275,7 +288,7 @@ function DocAiExtract_ShowReadingStatus() {
     if (!status) return;
     status.className = "m-t m-b text-muted text-center";
     while (status.firstChild) status.removeChild(status.firstChild);
-    status.appendChild(DocAiExtract_Node("i", null, "fa fa-spinner fa-spin"));
+    status.appendChild(DocAiExtract_Node("i", null, "fa fa-spinner fa-spin docai-status-spinner"));   // colour: _ExtractWithAiModal.cshtml
     status.appendChild(document.createTextNode(" " + DocAiExtract_ReadingStatus()));
 }
 
@@ -348,8 +361,7 @@ function DocAiExtract_Render(pState) {
     if (pState == "chosen") status = "Ready to read.";
     else if (reading) status = DocAiExtract_ReadingStatus();
     else if (pState == "done")
-        status = (DocAiExtract_Doc && DocAiExtract_Doc.completedAt ? "Read on " + DocAiExtract_Doc.completedAt + ". " : "")
-            + "Open a bill of lading below to review it. Low-confidence values are marked in orange.";
+        status = DocAiExtract_Doc && DocAiExtract_Doc.completedAt ? "Read on " + DocAiExtract_Doc.completedAt + "." : "";
     else if (pState == "failed") {
         statusClass = "text-danger";
         status = DocAiExtract_FailureMessage(DocAiExtract_Doc);
@@ -687,14 +699,41 @@ function DocAiUsage_Element(u) {
             u.lastTopUp ? [DocAiExtract_Node("div", DocAiUsage_Date(u.lastTopUp.recordedAtUtc, "date") + " \u00b7 " + DocAiUsage_Date(u.lastTopUp.recordedAtUtc, "time"), "text-muted m-t-sm")] : []));
         root.appendChild(cards);
     }
-    root.appendChild(DocAiExtract_Node("hr"));
-    root.appendChild(DocAiExtract_Node("h4", DocAiUsage_Text.months, "font-bold"));
-    root.appendChild(DocAiUsage_Table(DocAiUsage_Text.monthColumns, months.map(function (m) { return [DocAiUsage_MonthName(m.month), DocAiUsage_Number(m.chargedDocuments), DocAiUsage_Number(m.chargedPages)]; })));
-    root.appendChild(DocAiExtract_Node("h4", DocAiUsage_Text.recent, "font-bold m-t-lg"));
-    if (!u.recentDocuments) root.appendChild(DocAiExtract_Node("p", DocAiUsage_Text.recentUnavailable));
-    else if (!u.recentDocuments.length) root.appendChild(DocAiExtract_Node("p", DocAiUsage_Text.empty));
-    else root.appendChild(DocAiUsage_Table(DocAiUsage_Text.recentColumns, u.recentDocuments.map(function (d) { return [d.fileName, DocAiUsage_RecentPages(d), d.user, DocAiUsage_DocDate(d.createdAt), DocAiUsage_RecentStatus(d)]; })));
+    // Monthly usage and Recent documents as tabs (Bootstrap nav-tabs, like the solution's other tabbed views).
+    var monthsPane = DocAiExtract_Node("div");
+    monthsPane.appendChild(DocAiUsage_Table(DocAiUsage_Text.monthColumns, months.map(function (m) { return [DocAiUsage_MonthName(m.month), DocAiUsage_Number(m.chargedDocuments), DocAiUsage_Number(m.chargedPages)]; })));
+    var recentPane = DocAiExtract_Node("div");
+    if (!u.recentDocuments) recentPane.appendChild(DocAiExtract_Node("p", DocAiUsage_Text.recentUnavailable));
+    else if (!u.recentDocuments.length) recentPane.appendChild(DocAiExtract_Node("p", DocAiUsage_Text.empty));
+    else recentPane.appendChild(DocAiUsage_Table(DocAiUsage_Text.recentColumns, u.recentDocuments.map(function (d) { return [d.fileName, DocAiUsage_RecentPages(d), d.user, DocAiUsage_DocDate(d.createdAt), DocAiUsage_RecentStatus(d)]; })));
+    root.appendChild(DocAiUsage_Tabs([["months", DocAiUsage_Text.months, monthsPane], ["recent", DocAiUsage_Text.recent, recentPane]]));
     return root;
+}
+// Tabs: [[key, title, pane], ...]. The open tab is kept across Refresh (DocAiUsage_Tab); the first one opens by default.
+var DocAiUsage_Tab = null;
+function DocAiUsage_Tabs(tabs) {
+    var wrap = DocAiExtract_Node("div", null, "m-t-lg"), nav = DocAiExtract_Node("ul", null, "nav nav-tabs"), content = DocAiExtract_Node("div", null, "tab-content docai-usage-tabs");
+    nav.setAttribute("role", "tablist");
+    var current = tabs.some(function (t) { return t[0] == DocAiUsage_Tab; }) ? DocAiUsage_Tab : tabs[0][0], items = [];
+    function select(key) {
+        DocAiUsage_Tab = key;
+        items.forEach(function (it) {
+            var on = it.key == key;
+            it.li.className = on ? "active" : ""; it.pane.className = "tab-pane" + (on ? " active" : "");
+            it.link.setAttribute("aria-selected", String(on));
+        });
+    }
+    tabs.forEach(function (t) {
+        var li = DocAiExtract_Node("li"), link = DocAiExtract_Node("a", t[1], "font-bold");
+        link.href = "#"; link.setAttribute("role", "tab");
+        link.onclick = function () { select(t[0]); return false; };
+        li.appendChild(link); nav.appendChild(li);
+        t[2].setAttribute("role", "tabpanel"); content.appendChild(t[2]);
+        items.push({ key: t[0], li: li, link: link, pane: t[2] });
+    });
+    select(current);
+    wrap.appendChild(nav); wrap.appendChild(content);
+    return wrap;
 }
 var DocAiUsage_RefreshGeneration = 0;
 // The AI Usage link next to Extract with AI opens its own dialog.

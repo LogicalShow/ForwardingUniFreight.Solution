@@ -13,6 +13,16 @@ var DocAiReview_Steps = [
 var DocAiReview_LowConfidence = 0.8;   // values read with a confidence below this get the "Low confidence" badge
 var DocAiReview_CompletedStatus = "Completed"; // bill status once Phase 3 (CompleteBill) has inserted the house B/L; shown as "Completed"
 
+function DocAiReview_HouseAdded() {
+    if (typeof Shipments_LoadAvailableShipments != "function") return;   // not opened from the Operations page
+    jQuery("#hNumberOfHousesConnected").val((parseInt(jQuery("#hNumberOfHousesConnected").val()) || 0) + 1);
+    Shipments_LoadAvailableShipments();
+    GetListWithOpCodeAndHouseNoAndClientEmailAttr(jQuery("#hOperationID").val(), "/api/Operations/LoadWithParameters", null, "slDocsOutOperations"
+        , { pPageNumber: 1, pPageSize: 99999, pWhereClause: " WHERE ID = " + jQuery("#hOperationID").val() + " OR MasterOperationID = " + jQuery("#hOperationID").val(), pOrderBy: "HouseNumber" }
+        , function () { jQuery("#slEditInvoiceOperations").html(jQuery("#slDocsOutOperations").html()); });
+    Routings_SetTableProperties();
+}
+
 function DocAiReview_Element(doc) {
     var root = DocAiExtract_Node("div", null, "docai-review");
     var data = doc.details || {}, bills = [];
@@ -26,14 +36,20 @@ function DocAiReview_Element(doc) {
         busy = on;
         Array.prototype.forEach.call(root.getElementsByTagName("button"), function (b) { if (on) { b.reviewWasDisabled = b.disabled; b.disabled = true; } else b.disabled = !!b.reviewWasDisabled; });
     }
+    // Error message + field Validation messages, without repeats (the server may send the same text in both).
+    function messages(e) {
+        var seen = [];
+        [e.Message || "Review is unavailable. Try again."].concat((e.ValidationErrors || []).map(function (v) { return v.Message; }))
+            .forEach(function (m) { if (m && seen.indexOf(m) < 0) seen.push(m); });
+        return seen;
+    }
     function error(e, starting) {
         if (starting) { clear(); dialogFooter(true); }
         var alert = node("div", null, "alert alert-danger");
-        alert.appendChild(node("div", e.Message || "Review is unavailable. Try again."));
-        (e.ValidationErrors || []).forEach(function (v) { alert.appendChild(node("div", v.Message)); });
+        messages(e).forEach(function (m) { alert.appendChild(node("div", m)); });
         root.insertBefore(alert, root.firstChild);
         if (!starting && ["BILL_REVIEW_VERSION_CHANGED", "MASTER_CONTEXT_CHANGED", "REFERENCES_ALREADY_CONFIRMED"].indexOf(e.Code) >= 0)
-            loadList([e.Message].concat((e.ValidationErrors || []).map(function (v) { return v.Message; })).join(" "), true);
+            loadList(messages(e).join(" "), true);
     }
     function request(action, body, done, starting, failure) {
         if (!valid() || busy) return;
@@ -705,6 +721,7 @@ function DocAiReview_Element(doc) {
                     if (r.OperationCode) b.operationCode = r.OperationCode;
                     var done = completed(b);   // validation passed, house inserted
                     complete.disabled = true; top(); reveal(done);
+                    DocAiReview_HouseAdded();   // refresh Connected Houses like manual Add House
                 }, false, function () { top(); });
             });
         });

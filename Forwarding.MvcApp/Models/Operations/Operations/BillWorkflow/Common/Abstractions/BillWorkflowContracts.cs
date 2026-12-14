@@ -25,7 +25,7 @@ namespace BillWorkflow.Common.Abstractions
         IReadOnlyList<BillReviewState> StartReview(Guid extractionId, BillContext context, int actingUserId);
         BillReviewState GetBillReview(Guid billReviewId);
         BillReviewStatePage GetBillReviews(Guid documentReviewId, int page, int pageSize);
-        BillReviewState SaveReference(BillReferenceUpdate update, int expectedVersion, int actingUserId);
+        BillReviewState SaveReferenceStep(BillReferenceStepUpdate update, int expectedVersion, int actingUserId);
         BillReviewState ConfirmReferences(BillReferenceConfirmation confirmation, int expectedVersion, int actingUserId);
     }
 
@@ -59,5 +59,13 @@ namespace BillWorkflow.Common.Abstractions
         PortSearchResult FindCandidates(string value, BillContext context, int actingUserId);
         PortLookupPage Search(string searchText, int page, int pageSize, BillContext context, int actingUserId);
         PortRecord GetById(int portId, BillContext context, int actingUserId);
+    }
+
+    public interface IContainerTypeDirectory
+    {
+        IReadOnlyList<ContainerTypeRecord> FindExactMatches(string value, BillContext context, int actingUserId);
+        ContainerTypeSearchResult FindCandidates(string value, BillContext context, int actingUserId);
+        ContainerTypeLookupPage Search(string searchText, int page, int pageSize, BillContext context, int actingUserId);
+        ContainerTypeRecord GetById(int containerTypeId, BillContext context, int actingUserId);
     }
 }

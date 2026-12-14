@@ -20,6 +20,7 @@ namespace BillWorkflow.Common.Services
         private readonly IBillWorkflowStore reviewStore;
         private readonly ICustomerDirectory customers;
         private readonly IPortDirectory ports;
+        private readonly IContainerTypeDirectory containerTypes;
         private readonly Dictionary<string, IReferenceHandler> referenceHandlers;
 
         public DocumentReviewService(
@@ -31,10 +32,11 @@ namespace BillWorkflow.Common.Services
             IBillWorkflowStore reviewStore,
             ICustomerDirectory customers,
             IPortDirectory ports,
+            IContainerTypeDirectory containerTypes,
             IEnumerable<IReferenceHandler> handlers)
         {
             if (string.IsNullOrWhiteSpace(blType) || string.IsNullOrWhiteSpace(manifestType) || contexts == null || lookupPolicy == null || reviewStore == null ||
-                customers == null || ports == null || handlers == null)
+                customers == null || ports == null || containerTypes == null || handlers == null)
                 throw new ArgumentNullException(BillWorkflowMessages.ServiceDependenciesRequired);
             this.userId = userId;
             this.blType = blType;
@@ -44,6 +46,7 @@ namespace BillWorkflow.Common.Services
             this.reviewStore = reviewStore;
             this.customers = customers;
             this.ports = ports;
+            this.containerTypes = containerTypes;
             referenceHandlers = handlers.ToDictionary(handler => handler.ResolverKey, StringComparer.Ordinal);
         }
 
@@ -109,9 +112,9 @@ namespace BillWorkflow.Common.Services
             };
         }
 
-        public BillReferenceResolution ResolveReferences(Guid billReviewId, int expectedVersion, string lookupKey)
+        public BillReferenceStepResolution ResolveReferences(Guid billReviewId, int expectedVersion, string stepKey)
         {
-            if (billReviewId == Guid.Empty || expectedVersion <= 0 || string.IsNullOrWhiteSpace(lookupKey))
+            if (billReviewId == Guid.Empty || expectedVersion <= 0 || string.IsNullOrWhiteSpace(stepKey))
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.InvalidReferenceResolutionRequest, BillWorkflowMessages.ReferenceResolutionRequestRequired);
 
@@ -120,31 +123,21 @@ namespace BillWorkflow.Common.Services
             ValidateBillReviewVersion(data.Version, expectedVersion);
             RequireBillReadyForReferences(data);
             var requirements = GetRequirements(data, context);
-            var requirement = requirements.SingleOrDefault(item => item.LookupKey == lookupKey);
-            if (requirement == null)
-                throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
-                    BillWorkflowCodes.ReferenceLookupNotAvailable, BillWorkflowMessages.ReferenceLookupNotAvailable);
-
-            var result = GetReferenceHandler(requirement.ResolverKey).Resolve(requirement, context, userId);
+            var stepRequirements = GetStepRequirements(requirements, stepKey);
+            var lookups = new List<BillReferenceResolution>();
+            foreach (var requirement in stepRequirements)
+            {
+                var result = GetReferenceHandler(requirement.ResolverKey).Resolve(requirement, context, userId);
+                lookups.Add(CreateLookupResolution(requirement, result));
+            }
             ValidateCurrentContext(context);
 
-            return new BillReferenceResolution
+            return new BillReferenceStepResolution
             {
                 BillReviewId = data.BillReviewId,
                 Version = data.Version,
-                LookupKey = requirement.LookupKey,
-                Role = requirement.Role,
-                SourceParty = requirement.SourceParty,
-                SearchValue = requirement.SearchValue,
-                ResolutionMethod = result.ResolutionMethod,
-                Match = result.Match,
-                Candidates = result.Candidates.Select(candidate => new ReferenceOption
-                {
-                    Id = candidate.Id,
-                    Code = candidate.Code,
-                    Name = candidate.Name,
-                    LocalName = candidate.LocalName
-                }).ToList()
+                StepKey = stepKey,
+                Lookups = lookups.AsReadOnly()
             };
         }
 
@@ -174,9 +167,21 @@ namespace BillWorkflow.Common.Services
             return result;
         }
 
-        public SubmitReferenceStepResult SubmitReferenceStep(Guid billReviewId, int expectedVersion, BillReferenceSelection selection)
+        public ContainerTypeLookupPage SearchContainerTypes(Guid billReviewId, string searchText, int page, int pageSize)
         {
-            var saved = SaveReference(billReviewId, expectedVersion, selection);
+            ReferenceSearchRules.ValidateSearch(searchText, page, pageSize);
+            BillContext context;
+            var review = LoadBillReview(billReviewId, out context);
+            RequireBillReadyForReferences(review);
+            var result = containerTypes.Search(searchText.Trim(), page, pageSize, context, userId);
+            ValidateCurrentContext(context);
+            return result;
+        }
+
+        public SubmitReferenceStepResult SubmitReferenceStep(Guid billReviewId, int expectedVersion, string stepKey,
+            IReadOnlyList<BillReferenceSelection> selections)
+        {
+            var saved = SaveReferenceStep(billReviewId, expectedVersion, stepKey, selections);
             return ResolveNextReference(saved);
         }
 
@@ -286,7 +291,7 @@ namespace BillWorkflow.Common.Services
                 valid.Add(new ReferenceResolution
                 {
                     Reference = new BillReferenceSummary(requirement.LookupKey, requirement.Role, selected.Id, selected.Name),
-                    ResolverKey = saved.ResolverKey, SourceParty = saved.SourceParty, SourceField = saved.SourceField,
+                    ResolverKey = saved.ResolverKey, SourceParty = saved.SourceParty, Source = CopySource(saved.Source),
                     SearchValue = saved.SearchValue, ResolutionMethod = saved.ResolutionMethod,
                     ConfirmedBy = saved.ConfirmedBy, ConfirmedAt = saved.ConfirmedAt
                 });
@@ -296,9 +301,11 @@ namespace BillWorkflow.Common.Services
             return new BillReviewValidation { ValidReferences = valid, Issues = reviewIssues };
         }
 
-        private BillReviewProgress SaveReference(Guid billReviewId, int expectedVersion, BillReferenceSelection selection)
+        private BillReviewProgress SaveReferenceStep(Guid billReviewId, int expectedVersion, string stepKey,
+            IReadOnlyList<BillReferenceSelection> selections)
         {
-            if (billReviewId == Guid.Empty || expectedVersion <= 0 || selection == null)
+            if (billReviewId == Guid.Empty || expectedVersion <= 0 || string.IsNullOrWhiteSpace(stepKey) ||
+                selections == null || selections.Count == 0 || selections.Any(selection => selection == null))
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.InvalidSubmitReferenceStepRequest, BillWorkflowMessages.SubmitReferenceStepRequestRequired);
             BillContext context;
@@ -308,24 +315,53 @@ namespace BillWorkflow.Common.Services
             RequireEditableReview(data);
             RequireNoBlockingBillIssues(data);
             var requirements = GetRequirements(data, context);
-            var requirement = ValidateReferenceSelection(selection, requirements);
-            var handler = GetReferenceHandler(requirement.ResolverKey);
-            var selected = handler.GetById(selection.Id, requirement, context, userId);
+            var stepRequirements = GetStepRequirements(requirements, stepKey);
+            var resolutions = ValidateStepSelections(selections, stepRequirements, context);
+
+            ValidateCurrentContext(context);
+            var update = new BillReferenceStepUpdate
+            {
+                BillReviewId = data.BillReviewId,
+                ReferenceResolutions = resolutions
+            };
+            var saved = reviewStore.SaveReferenceStep(update, expectedVersion, userId);
+            return CreateProgress(saved, requirements, saved.ReferenceResolutions);
+        }
+
+        private List<ReferenceResolution> ValidateStepSelections(IReadOnlyList<BillReferenceSelection> selections,
+            List<BillLookupRequirement> requirements, BillContext context)
+        {
+            // A step is submitted in full, including when editing an already saved group.
+            if (selections.Count != requirements.Count ||
+                selections.Select(selection => selection.LookupKey).Distinct(StringComparer.Ordinal).Count() != selections.Count)
+                throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
+                    BillWorkflowCodes.InvalidSubmitReferenceStepRequest, BillWorkflowMessages.SubmitReferenceStepRequestRequired);
+
+            var resolutions = new List<ReferenceResolution>();
             var issues = new List<ValidationIssue>();
-            if (selected == null) issues.Add(handler.CreateNotAvailableIssue(requirement));
+            for (var index = 0; index < selections.Count; index++)
+            {
+                var selection = selections[index];
+                var requirement = ValidateReferenceSelection(selection, requirements);
+                var handler = GetReferenceHandler(requirement.ResolverKey);
+                var selected = handler.GetById(selection.Id, requirement, context, userId);
+                if (selected == null)
+                {
+                    var issue = handler.CreateNotAvailableIssue(requirement);
+                    issues.Add(new ValidationIssue
+                    {
+                        Code = issue.Code, Message = issue.Message,
+                        FieldPath = "Selections[" + index.ToString(CultureInfo.InvariantCulture) + "].Id"
+                    });
+                    continue;
+                }
+                ValidateResolutionMethod(requirement, context, selected.Id, selection.ResolutionMethod);
+                resolutions.Add(CreateResolution(requirement, selected, selection.ResolutionMethod));
+            }
             if (issues.Count > 0)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict, BillWorkflowCodes.BillReviewNotReady,
                     BillWorkflowMessages.BillReviewNotReady, issues);
-            ValidateResolutionMethod(requirement, context, selected.Id, selection.ResolutionMethod);
-
-            ValidateCurrentContext(context);
-            var update = new BillReferenceUpdate
-            {
-                BillReviewId = data.BillReviewId,
-                ReferenceResolution = CreateResolution(requirement, selected, selection.ResolutionMethod)
-            };
-            var saved = reviewStore.SaveReference(update, expectedVersion, userId);
-            return CreateProgress(saved, requirements, saved.ReferenceResolutions);
+            return resolutions;
         }
 
         private SubmitReferenceStepResult ResolveNextReference(BillReviewProgress saved)
@@ -333,16 +369,18 @@ namespace BillWorkflow.Common.Services
             return new SubmitReferenceStepResult
             {
                 Progress = saved,
-                NextResolution = saved.NextLookupKey == null ? null :
-                    ResolveReferences(saved.BillReviewId, saved.Version, saved.NextLookupKey)
+                NextResolution = saved.NextStepKey == null ? null :
+                    ResolveReferences(saved.BillReviewId, saved.Version, saved.NextStepKey)
             };
         }
 
         private static BillReviewProgress CreateProgress(BillReviewState review,
             List<BillLookupRequirement> requirements, IEnumerable<ReferenceResolution> resolutions)
         {
+            // Completed decisions are historical snapshots, not current source requirements.
             var references = resolutions.Where(result => IsReferenceConfirmed(result) &&
-                requirements.Any(requirement => MatchesRequirement(result, requirement)))
+                (review.ReviewStatus == BillReviewStatus.Completed ||
+                 requirements.Any(requirement => MatchesRequirement(result, requirement))))
                 .Select(result => new ResolvedReference(result.Reference.LookupKey, result.Reference.Role,
                     result.Reference.Id.Value, result.Reference.Name, result.ResolutionMethod,
                     result.SearchValue, result.SourceParty)).ToList().AsReadOnly();
@@ -352,11 +390,18 @@ namespace BillWorkflow.Common.Services
             return new BillReviewProgress
             {
                 BillReviewId = review.BillReviewId, Version = review.Version, ReviewStatus = review.ReviewStatus,
-                ReferenceLookups = requirements.Select(requirement => new BillReferenceLookup
-                {
-                    LookupKey = requirement.LookupKey, Role = requirement.Role
-                }).ToList().AsReadOnly(),
-                ResolvedReferences = references, NextLookupKey = next == null ? null : next.LookupKey
+                ReferenceSteps = requirements.GroupBy(requirement => requirement.StepKey, StringComparer.Ordinal)
+                    .Select(step => new BillReferenceStep
+                    {
+                        StepKey = step.Key,
+                        Lookups = step.Select(requirement => new BillReferenceLookup
+                        {
+                            LookupKey = requirement.LookupKey, Role = requirement.Role,
+                            SearchValue = requirement.SearchValue,
+                            Source = CopySource(requirement.Source)
+                        }).ToList().AsReadOnly()
+                    }).ToList().AsReadOnly(),
+                ResolvedReferences = references, NextStepKey = next == null ? null : next.StepKey
             };
         }
 
@@ -370,8 +415,8 @@ namespace BillWorkflow.Common.Services
                 BillIndex = state.BillIndex, Version = state.Version, ReviewStatus = state.ReviewStatus,
                 CreatedOperationID = state.CreatedOperationID,
                 Bill = state.Bill, Issues = validation.Issues,
-                ReferenceLookups = progress.ReferenceLookups, ResolvedReferences = progress.ResolvedReferences,
-                NextLookupKey = progress.NextLookupKey
+                ReferenceSteps = progress.ReferenceSteps, ResolvedReferences = progress.ResolvedReferences,
+                NextStepKey = progress.NextStepKey
             };
         }
 
@@ -401,13 +446,44 @@ namespace BillWorkflow.Common.Services
         {
             if (review.Bill == null) return new List<BillLookupRequirement>();
             var requirements = lookupPolicy.GetRequirements(review.Bill, context).ToList();
-            if (requirements.Any(requirement => requirement == null || string.IsNullOrWhiteSpace(requirement.LookupKey) ||
+            if (requirements.Any(requirement => requirement == null || string.IsNullOrWhiteSpace(requirement.StepKey) ||
+                string.IsNullOrWhiteSpace(requirement.LookupKey) ||
                 string.IsNullOrWhiteSpace(requirement.Role) || string.IsNullOrWhiteSpace(requirement.ResolverKey) ||
-                string.IsNullOrWhiteSpace(requirement.DisplayName)) ||
+                string.IsNullOrWhiteSpace(requirement.DisplayName) || requirement.Source == null ||
+                string.IsNullOrWhiteSpace(requirement.Source.FieldPath) || requirement.Source.ItemIndexes == null) ||
                 requirements.Select(requirement => requirement.LookupKey).Distinct(StringComparer.Ordinal).Count() != requirements.Count)
                 throw new InvalidOperationException(BillWorkflowMessages.LookupRequirementsInvalid);
             foreach (var requirement in requirements) GetReferenceHandler(requirement.ResolverKey);
             return requirements;
+        }
+
+        private static List<BillLookupRequirement> GetStepRequirements(IEnumerable<BillLookupRequirement> requirements,
+            string stepKey)
+        {
+            var step = requirements.Where(requirement => requirement.StepKey == stepKey).ToList();
+            if (step.Count == 0)
+                throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
+                    BillWorkflowCodes.ReferenceStepNotAvailable, BillWorkflowMessages.ReferenceStepNotAvailable);
+            return step;
+        }
+
+        private static BillReferenceResolution CreateLookupResolution(BillLookupRequirement requirement,
+            ReferenceMatchResult result)
+        {
+            return new BillReferenceResolution
+            {
+                LookupKey = requirement.LookupKey,
+                Role = requirement.Role,
+                SourceParty = requirement.SourceParty,
+                SearchValue = requirement.SearchValue,
+                Source = CopySource(requirement.Source),
+                ResolutionMethod = result.ResolutionMethod,
+                Match = result.Match,
+                Candidates = result.Candidates.Select(candidate => new ReferenceOption
+                {
+                    Id = candidate.Id, Code = candidate.Code, Name = candidate.Name, LocalName = candidate.LocalName
+                }).ToList()
+            };
         }
 
         private static BillLookupRequirement GetCustomerRequirement(IEnumerable<BillLookupRequirement> requirements,
@@ -437,7 +513,7 @@ namespace BillWorkflow.Common.Services
                 Reference = new BillReferenceSummary(requirement.LookupKey, requirement.Role, selected.Id, selected.Name),
                 ResolverKey = requirement.ResolverKey,
                 SourceParty = requirement.SourceParty,
-                SourceField = requirement.SourceField,
+                Source = CopySource(requirement.Source),
                 SearchValue = requirement.SearchValue,
                 ResolutionMethod = method,
                 ConfirmedBy = userId,
@@ -506,7 +582,7 @@ namespace BillWorkflow.Common.Services
                     issues.Add(new ValidationIssue
                     {
                         Code = BillWorkflowCodes.ReferenceSearchValueMissing,
-                        FieldPath = requirement.SourceField,
+                        FieldPath = requirement.Source.FieldPath,
                         Message = string.Format(BillWorkflowMessages.ReferenceSearchValueMissing,
                             requirement.DisplayName, requirement.ResolverKey.ToLowerInvariant())
                     });
@@ -570,8 +646,24 @@ namespace BillWorkflow.Common.Services
             return result != null && result.Reference != null &&
                 result.Reference.LookupKey == requirement.LookupKey && result.Reference.Role == requirement.Role &&
                 result.ResolverKey == requirement.ResolverKey &&
-                result.SourceParty == requirement.SourceParty && result.SourceField == requirement.SourceField &&
+                result.SourceParty == requirement.SourceParty && MatchesSource(result.Source, requirement.Source) &&
                 string.Equals(result.SearchValue, requirement.SearchValue, StringComparison.Ordinal);
+        }
+
+        private static bool MatchesSource(BillLookupSource saved, BillLookupSource current)
+        {
+            return saved != null && current != null && saved.FieldPath == current.FieldPath &&
+                saved.ItemIndexes != null && current.ItemIndexes != null &&
+                saved.ItemIndexes.SequenceEqual(current.ItemIndexes);
+        }
+
+        private static BillLookupSource CopySource(BillLookupSource source)
+        {
+            if (source == null) return null;
+            return new BillLookupSource(source.FieldPath)
+            {
+                ItemIndexes = source.ItemIndexes == null ? null : new List<int>(source.ItemIndexes)
+            };
         }
 
         private static ReferenceResolution FindResolution(IEnumerable<ReferenceResolution> resolutions, BillLookupRequirement requirement)

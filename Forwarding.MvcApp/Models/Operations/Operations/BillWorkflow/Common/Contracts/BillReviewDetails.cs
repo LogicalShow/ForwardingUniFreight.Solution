@@ -13,8 +13,8 @@ namespace BillWorkflow.Common.Contracts
         public long? CreatedOperationID { get; set; }
         public BillOfLading Bill { get; set; }
         public List<ValidationIssue> Issues { get; set; }
-        public IReadOnlyList<BillReferenceLookup> ReferenceLookups { get; internal set; }
-        public string NextLookupKey { get; internal set; }
+        public IReadOnlyList<BillReferenceStep> ReferenceSteps { get; internal set; }
+        public string NextStepKey { get; internal set; }
         public IReadOnlyList<ResolvedReference> ResolvedReferences { get; internal set; }
     }
 

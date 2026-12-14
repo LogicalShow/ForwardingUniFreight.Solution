@@ -10,8 +10,6 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
 {
     public static class BillWorkflowRegistration
     {
-        private const int TemporaryContainerTypeId = 9;
-
         public static void RegisterRoutes(HttpConfiguration configuration)
         {
             configuration.Routes.MapHttpRoute(
@@ -47,6 +45,10 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
                 routeTemplate: "api/DocumentReview/SearchPorts",
                 defaults: new { controller = "DocumentReview", action = "SearchPorts" });
             configuration.Routes.MapHttpRoute(
+                name: "BillWorkflow_SearchContainerTypes",
+                routeTemplate: "api/DocumentReview/SearchContainerTypes",
+                defaults: new { controller = "DocumentReview", action = "SearchContainerTypes" });
+            configuration.Routes.MapHttpRoute(
                 name: "BillWorkflow_GetBillReviews",
                 routeTemplate: "api/DocumentReview/GetBillReviews",
                 defaults: new { controller = "DocumentReview", action = "GetBillReviews" });
@@ -62,6 +64,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
             var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
             var customers = new CustomerDirectory(connectionString);
             var ports = new PortDirectory(connectionString);
+            var containerTypes = new ContainerTypeDirectory(connectionString);
             return new DocumentReviewService(
                 userId,
                 DocAiResult.BlType,
@@ -71,10 +74,12 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
                 new BillWorkflowStore(connectionString, DocAiSettings.IsDemo, new BillOfLadingJsonAdapter()),
                 customers,
                 ports,
+                containerTypes,
                 new IReferenceHandler[]
                 {
                     new CustomerReferenceHandler(new CustomerResolver(customers), customers),
-                    new PortReferenceHandler(new PortResolver(ports), ports)
+                    new PortReferenceHandler(new PortResolver(ports), ports),
+                    new ContainerTypeReferenceHandler(new ContainerTypeResolver(containerTypes), containerTypes)
                 });
         }
 
@@ -82,7 +87,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
         {
             var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
             return new BillWriteService(userId, CreateService(userId), CreateBillWritePreparationService(userId),
-                new BillWriteStore(connectionString, DocAiSettings.IsDemo, CreateTemporaryContainerTypes(connectionString)));
+                new BillWriteStore(connectionString, DocAiSettings.IsDemo));
         }
 
         public static BillWritePreparationService CreateBillWritePreparationService(int userId)
@@ -90,12 +95,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
             var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
             return new BillWritePreparationService(userId, CreateService(userId),
                 new BillContextProvider(connectionString), new PortDirectory(connectionString),
-                CreateTemporaryContainerTypes(connectionString));
-        }
-
-        private static TemporaryContainerTypeProvider CreateTemporaryContainerTypes(string connectionString)
-        {
-            return new TemporaryContainerTypeProvider(connectionString, TemporaryContainerTypeId);
+                new ContainerTypeDirectory(connectionString));
         }
     }
 }

@@ -211,24 +211,20 @@ OFFSET @Skip ROWS FETCH NEXT @PageSize ROWS ONLY;";
             }
         }
 
-        public BillReviewState SaveReference(BillReferenceUpdate update, int expectedVersion, int actingUserId)
+        public BillReviewState SaveReferenceStep(BillReferenceStepUpdate update, int expectedVersion, int actingUserId)
         {
-            if (update == null || update.BillReviewId == Guid.Empty ||
-                expectedVersion <= 0 || actingUserId <= 0 || update.ReferenceResolution == null ||
-                update.ReferenceResolution.Reference == null || update.ReferenceResolution.Reference.Id.GetValueOrDefault() <= 0 ||
-                string.IsNullOrWhiteSpace(update.ReferenceResolution.Reference.LookupKey) ||
-                string.IsNullOrWhiteSpace(update.ReferenceResolution.Reference.Role))
-                throw new ArgumentException(BillWorkflowMessages.ValidatedProgressRequired);
+            ValidateReferenceStepUpdate(update, expectedVersion, actingUserId);
             using (var connection = new SqlConnection(connectionString))
             {
                 connection.Open();
                 using (var transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
                     var references = LoadSavedReferences(connection, transaction, update, expectedVersion);
-                    var lookupKey = update.ReferenceResolution.Reference.LookupKey;
+                    var lookupKeys = new HashSet<string>(update.ReferenceResolutions.Select(result => result.Reference.LookupKey),
+                        StringComparer.Ordinal);
                     references.RemoveAll(result => result != null && result.Reference != null &&
-                        result.Reference.LookupKey == lookupKey);
-                    references.Add(update.ReferenceResolution);
+                        lookupKeys.Contains(result.Reference.LookupKey));
+                    references.AddRange(update.ReferenceResolutions);
                     var saved = UpdateReferenceProgress(connection, transaction, update, references, expectedVersion, actingUserId);
                     transaction.Commit();
                     return saved;
@@ -236,8 +232,30 @@ OFFSET @Skip ROWS FETCH NEXT @PageSize ROWS ONLY;";
             }
         }
 
+        private static void ValidateReferenceStepUpdate(BillReferenceStepUpdate update, int expectedVersion, int actingUserId)
+        {
+            if (update == null || update.BillReviewId == Guid.Empty || expectedVersion <= 0 || actingUserId <= 0)
+                throw new ArgumentException(BillWorkflowMessages.ValidatedProgressRequired);
+
+            var resolutions = update.ReferenceResolutions;
+            if (resolutions == null || resolutions.Count == 0)
+                throw new ArgumentException(BillWorkflowMessages.ValidatedProgressRequired);
+
+            var lookupKeys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var resolution in resolutions)
+            {
+                var reference = resolution?.Reference;
+                if (reference == null || reference.Id.GetValueOrDefault() <= 0 ||
+                    string.IsNullOrWhiteSpace(reference.LookupKey) || string.IsNullOrWhiteSpace(reference.Role))
+                    throw new ArgumentException(BillWorkflowMessages.ValidatedProgressRequired);
+
+                if (!lookupKeys.Add(reference.LookupKey))
+                    throw new ArgumentException(BillWorkflowMessages.ValidatedProgressRequired);
+            }
+        }
+
         private List<ReferenceResolution> LoadSavedReferences(SqlConnection connection, SqlTransaction transaction,
-            BillReferenceUpdate update, int expectedVersion)
+            BillReferenceStepUpdate update, int expectedVersion)
         {
             using (var command = connection.CreateCommand())
             {
@@ -260,7 +278,7 @@ WHERE b.ID = @BillReviewId
         }
 
         private BillReviewState UpdateReferenceProgress(SqlConnection connection, SqlTransaction transaction,
-            BillReferenceUpdate update, List<ReferenceResolution> references, int expectedVersion, int actingUserId)
+            BillReferenceStepUpdate update, List<ReferenceResolution> references, int expectedVersion, int actingUserId)
         {
             using (var command = connection.CreateCommand())
             {
@@ -306,6 +324,7 @@ WHERE b.ID = @BillReviewId
                     {
                         RememberCustomerAliases(connection, transaction, confirmed, actingUserId);
                         RememberPortAliases(connection, transaction, confirmed, actingUserId);
+                        RememberContainerTypeAliases(connection, transaction, confirmed, actingUserId);
                     }
                     transaction.Commit();
                     return confirmed;
@@ -444,6 +463,58 @@ WHERE AliasHash = @AliasHash;";
                 command.CommandText = @"
 INSERT dbo.PortAliases (PortID, Alias, NormalizedAlias, AliasHash, CreatedBy, CreatedAt, SourceAIDocumentBillID)
 VALUES (@PortID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @CreatedAt, @BillReviewID);";
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static void RememberContainerTypeAliases(SqlConnection connection, SqlTransaction transaction,
+            BillReviewState confirmed, int actingUserId)
+        {
+            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == "ContainerType" &&
+                ReferenceSearchRules.HasSearchValue(result.SearchValue) && ContainerTypeGrouping.HasTypeValue(result.SearchValue))
+                .OrderBy(result => ReferenceAliasRules.Normalize(result.SearchValue), StringComparer.Ordinal);
+            foreach (var resolution in resolutions)
+                RememberContainerTypeAlias(connection, transaction, resolution, confirmed.BillReviewId, actingUserId);
+        }
+
+        private static void RememberContainerTypeAlias(SqlConnection connection, SqlTransaction transaction,
+            ReferenceResolution resolution, Guid billReviewId, int actingUserId)
+        {
+            var normalized = ReferenceAliasRules.Normalize(resolution.SearchValue);
+            var typeId = resolution.Reference.Id.Value;
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.Parameters.Add("@AliasHash", SqlDbType.Binary, 32).Value = ReferenceAliasRules.GetHash(normalized);
+                command.Parameters.Add("@NormalizedAlias", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = normalized;
+                // Same locking/conflict policy as customer and port aliases.
+                command.CommandText = @"
+SELECT ContainerTypeID, IsActive, NormalizedAlias
+FROM dbo.ContainerTypeAliases WITH (UPDLOCK, HOLDLOCK, INDEX(IX_ContainerTypeAliases_Hash_Active))
+WHERE AliasHash = @AliasHash;";
+                var exists = false;
+                using (var reader = command.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (!string.Equals((string)reader["NormalizedAlias"], normalized, StringComparison.Ordinal)) continue;
+                        var sameType = (int)reader["ContainerTypeID"] == typeId;
+                        var active = (bool)reader["IsActive"];
+                        if ((active && !sameType) || (sameType && !active))
+                            throw new DocumentReviewException(DocumentReviewFailure.Conflict,
+                                BillWorkflowCodes.ContainerTypeAliasConflict, BillWorkflowMessages.ContainerTypeAliasConflict);
+                        if (sameType && active) exists = true;
+                    }
+                }
+                if (exists) return;
+                command.Parameters.Add("@ContainerTypeID", SqlDbType.Int).Value = typeId;
+                command.Parameters.Add("@Alias", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = resolution.SearchValue;
+                command.Parameters.Add("@ActingUserID", SqlDbType.Int).Value = actingUserId;
+                command.Parameters.Add("@BillReviewID", SqlDbType.UniqueIdentifier).Value = billReviewId;
+                command.Parameters.Add("@CreatedAt", SqlDbType.DateTime2).Value = DateTime.Now;
+                command.CommandText = @"
+INSERT dbo.ContainerTypeAliases (ContainerTypeID, Alias, NormalizedAlias, AliasHash, CreatedBy, CreatedAt, SourceAIDocumentBillID)
+VALUES (@ContainerTypeID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @CreatedAt, @BillReviewID);";
                 command.ExecuteNonQuery();
             }
         }

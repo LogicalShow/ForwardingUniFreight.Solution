@@ -19,18 +19,17 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         private readonly BillContextProvider contexts;
         private readonly CustomerDirectory customers;
         private readonly PortDirectory ports;
-        private readonly TemporaryContainerTypeProvider containerTypes;
+        private readonly ContainerTypeDirectory containerTypes;
 
-        public BillWriteStore(string connectionString, bool isDemo, TemporaryContainerTypeProvider containerTypes)
+        public BillWriteStore(string connectionString, bool isDemo)
         {
             if (string.IsNullOrWhiteSpace(connectionString)) throw new ArgumentException(BillWorkflowMessages.ConnectionRequired);
-            if (containerTypes == null) throw new ArgumentNullException("containerTypes");
             this.connectionString = connectionString;
             this.isDemo = isDemo;
-            this.containerTypes = containerTypes;
             contexts = new BillContextProvider(connectionString);
             customers = new CustomerDirectory(connectionString);
             ports = new PortDirectory(connectionString);
+            containerTypes = new ContainerTypeDirectory(connectionString);
         }
 
         public BillCompletionResult GetCompletionResult(Guid billReviewId)
@@ -162,17 +161,27 @@ WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID;"))
             RequireCustomer(connection, transaction, context, userId, consigneeId, "Consignee");
             var loading = RequirePort(connection, transaction, context, userId, GetReferenceId(references, "PortOfLoading"));
             var discharge = RequirePort(connection, transaction, context, userId, GetReferenceId(references, "PortOfDischarge"));
-            var typeIds = containerTypes.GetContainerTypeIds(parsed.Bill.Containers, connection, transaction);
+            var typeIds = GetContainerTypeIds(connection, transaction, context, userId, references);
             return new BillWriteSetBuilder().Build(new BillWriteSources
             {
                 Review = new ConfirmedBill
                 {
                     DocumentReviewId = requested.DocumentReviewId, BillReviewId = requested.BillReviewId,
-                    Version = record.Version, Context = context, Bill = parsed.Bill
+                    Version = record.Version, Context = context, Bill = parsed.Bill, ReferenceResolutions = references
                 },
                 Master = master, ShipperID = shipperId, ConsigneeID = consigneeId,
                 PortOfLoading = loading, PortOfDischarge = discharge, ContainerTypeIds = typeIds
             });
+        }
+
+        private IReadOnlyDictionary<int, int> GetContainerTypeIds(SqlConnection connection, SqlTransaction transaction,
+            BillContext context, int userId, IReadOnlyList<ReferenceResolution> references)
+        {
+            var assignments = new ContainerTypeAssignmentBuilder().Build(references);
+            foreach (var typeId in assignments.Values.Distinct())
+                if (containerTypes.GetById(typeId, context, userId, connection, transaction) == null)
+                    throw Conflict(BillWorkflowCodes.ContainerTypeNotAvailable, BillWorkflowMessages.ContainerTypeNotAvailable);
+            return assignments;
         }
 
         private static int GetReferenceId(List<ReferenceResolution> references, string role)

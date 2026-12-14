@@ -35,6 +35,10 @@ namespace BillWorkflow.Common.Validation
         public const string DuplicateBillContainer = "DUPLICATE_BILL_CONTAINER";
         public const string ContainerTypeAssignmentsInvalid = "CONTAINER_TYPE_ASSIGNMENTS_INVALID";
         public const string ContainerTypeNotAvailable = "CONTAINER_TYPE_NOT_AVAILABLE";
+        public const string ContainerTypeSelectionsInvalid = "CONTAINER_TYPE_SELECTIONS_INVALID";
+        public const string ContainerTypeAliasConflict = "CONTAINER_TYPE_ALIAS_CONFLICT";
+        public const string InvalidContainerTypeScope = "INVALID_CONTAINER_TYPE_SCOPE";
+        public const string UnsupportedContainerTypeLookup = "UNSUPPORTED_CONTAINER_TYPE_LOOKUP";
         public const string CustomerAccessRequired = "CUSTOMER_ACCESS_REQUIRED";
         public const string CustomerAliasConflict = "CUSTOMER_ALIAS_CONFLICT";
         public const string CustomerLookupRequired = "CUSTOMER_LOOKUP_REQUIRED";
@@ -71,6 +75,7 @@ namespace BillWorkflow.Common.Validation
         public const string ReferenceResolutionChanged = "REFERENCE_RESOLUTION_CHANGED";
         public const string ReferenceResolverNotAvailable = "REFERENCE_RESOLVER_NOT_AVAILABLE";
         public const string ReferenceLookupNotAvailable = "REFERENCE_LOOKUP_NOT_AVAILABLE";
+        public const string ReferenceStepNotAvailable = "REFERENCE_STEP_NOT_AVAILABLE";
         public const string ReferenceSearchValueMissing = "REFERENCE_SEARCH_VALUE_MISSING";
         public const string RequiredReferencesNotConfirmed = "REQUIRED_REFERENCES_NOT_CONFIRMED";
         public const string SavedReferenceNotAvailable = "SAVED_REFERENCE_NOT_AVAILABLE";

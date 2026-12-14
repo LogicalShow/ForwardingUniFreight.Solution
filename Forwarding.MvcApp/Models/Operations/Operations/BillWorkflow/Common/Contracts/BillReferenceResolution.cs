@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Newtonsoft.Json;
 
@@ -15,13 +14,12 @@ namespace BillWorkflow.Common.Contracts
 
     public class BillReferenceResolution
     {
-        public Guid BillReviewId { get; set; }
-        public int Version { get; set; }
         public string LookupKey { get; set; }
         public string Role { get; set; }
         public string SourceParty { get; set; }
         // Saved bill value used for matching, before normalization.
         public string SearchValue { get; set; }
+        public BillLookupSource Source { get; set; }
         public MatchStatus MatchStatus
         {
             get

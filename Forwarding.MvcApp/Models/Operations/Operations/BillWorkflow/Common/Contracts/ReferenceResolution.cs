@@ -18,7 +18,7 @@ namespace BillWorkflow.Common.Contracts
         public BillReferenceSummary Reference { get; set; }
         public string ResolverKey { get; set; }
         public string SourceParty { get; set; }
-        public string SourceField { get; set; }
+        public BillLookupSource Source { get; set; }
         public string SearchValue { get; set; }
         public ResolutionMethod? ResolutionMethod { get; set; }
         public int? ConfirmedBy { get; set; }

@@ -1351,12 +1351,14 @@
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Abstractions\BillWorkflowContracts.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillContext.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillLookupRequirement.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillLookupSource.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillOfLading.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceConfirmation.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceLookup.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceResolution.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceSelection.cs" />
-    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceUpdate.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceStep.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReferenceStepUpdate.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReview.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\SubmitReferenceStepResult.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillReviewDetails.cs" />
@@ -1367,6 +1369,8 @@
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\BillWorkflowEnumConverter.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\CustomerLookupPage.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\CustomerRecord.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\ContainerTypeRecord.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\ContainerTypeLookupPage.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\DocumentReviewSummary.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\PortLookupPage.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Contracts\PortRecord.cs" />
@@ -1379,6 +1383,9 @@
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\CustomerResolver.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\CustomerReferenceHandler.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\DocumentReviewService.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\ContainerTypeGrouping.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\ContainerTypeResolver.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\ContainerTypeReferenceHandler.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\PortResolver.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Services\PortReferenceHandler.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Common\Validation\BillWorkflowCodes.cs" />
@@ -1399,7 +1406,8 @@
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\BillWorkflowStore.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\CustomerDirectory.cs" />
     <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\PortDirectory.cs" />
-    <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\TemporaryContainerTypeProvider.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\ContainerTypeDirectory.cs" />
+    <Compile Include="Models\Operations\Operations\BillWorkflow\Integration\ContainerTypeAssignmentBuilder.cs" />
     <Compile Include="Models\Operations\Operations\Customized\CheckContainerNumber.cs" />
     <Compile Include="Models\Operations\Operations\Customized\InvoiceQRCode.cs" />
     <Compile Include="Models\Operations\Operations\Customized\OperationHouse.cs" />

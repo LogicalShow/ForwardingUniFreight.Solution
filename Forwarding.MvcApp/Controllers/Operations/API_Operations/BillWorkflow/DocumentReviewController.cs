@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Web.Http;
@@ -80,14 +81,14 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
         }
 
         [HttpPost]
-        public HttpResponseMessage ResolveReferences([FromBody] ResolveBillReferenceRequest request)
+        public HttpResponseMessage ResolveReferences([FromBody] ResolveReferenceStepRequest request)
         {
             if (!ModelState.IsValid || request == null || request.BillReviewId == Guid.Empty ||
-                request.ExpectedVersion <= 0 || string.IsNullOrWhiteSpace(request.LookupKey))
+                request.ExpectedVersion <= 0 || string.IsNullOrWhiteSpace(request.StepKey))
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidReferenceResolutionRequest,
                     BillWorkflowMessages.ReferenceResolutionRequestRequired);
             var result = service.ResolveReferences(request.BillReviewId, request.ExpectedVersion,
-                request.LookupKey);
+                request.StepKey);
             var response = CreateSuccessResponse(HttpStatusCode.OK, result);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             return response;
@@ -97,11 +98,12 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
         public HttpResponseMessage SubmitReferenceStep([FromBody] SubmitReferenceStepRequest request)
         {
             if (!ModelState.IsValid || request == null || request.BillReviewId == Guid.Empty ||
-                request.ExpectedVersion <= 0 || string.IsNullOrWhiteSpace(request.LookupKey) || request.Id <= 0)
+                request.ExpectedVersion <= 0 || string.IsNullOrWhiteSpace(request.StepKey) ||
+                request.Selections == null || request.Selections.Count == 0)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidSubmitReferenceStepRequest,
                     BillWorkflowMessages.SubmitReferenceStepRequestRequired);
             var result = service.SubmitReferenceStep(request.BillReviewId, request.ExpectedVersion,
-                new BillReferenceSelection { LookupKey = request.LookupKey, Id = request.Id, ResolutionMethod = request.ResolutionMethod });
+                request.StepKey, request.Selections);
             var response = CreateSuccessResponse(HttpStatusCode.OK, result);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             return response;
@@ -143,6 +145,17 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
                     BillWorkflowMessages.InvalidReferenceSearch);
             var ports = service.SearchPorts(request.BillReviewId, request.SearchText, request.Page, request.PageSize);
             return CreateSuccessResponse(HttpStatusCode.OK, ports);
+        }
+
+        [HttpPost]
+        public HttpResponseMessage SearchContainerTypes([FromBody] SearchBillContainerTypesRequest request)
+        {
+            if (!ModelState.IsValid || request == null || request.BillReviewId == Guid.Empty)
+                return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidReferenceSearch,
+                    BillWorkflowMessages.InvalidReferenceSearch);
+            var containerTypes = service.SearchContainerTypes(request.BillReviewId, request.SearchText,
+                request.Page, request.PageSize);
+            return CreateSuccessResponse(HttpStatusCode.OK, containerTypes);
         }
 
         private HttpResponseMessage CreateSuccessResponse<T>(HttpStatusCode status, T data)
@@ -197,23 +210,17 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
 
     public class SubmitReferenceStepRequest
     {
-        public SubmitReferenceStepRequest()
-        {
-            ResolutionMethod = ResolutionMethod.ManualSelection;
-        }
-
         public Guid BillReviewId { get; set; }
         public int ExpectedVersion { get; set; }
-        public string LookupKey { get; set; }
-        public int Id { get; set; }
-        public ResolutionMethod ResolutionMethod { get; set; }
+        public string StepKey { get; set; }
+        public List<BillReferenceSelection> Selections { get; set; }
     }
 
-    public class ResolveBillReferenceRequest
+    public class ResolveReferenceStepRequest
     {
         public Guid BillReviewId { get; set; }
         public int ExpectedVersion { get; set; }
-        public string LookupKey { get; set; }
+        public string StepKey { get; set; }
     }
 
     public class SearchBillCustomersRequest
@@ -234,6 +241,20 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
     public class SearchBillPortsRequest
     {
         public SearchBillPortsRequest()
+        {
+            Page = 1;
+            PageSize = 20;
+        }
+
+        public Guid BillReviewId { get; set; }
+        public string SearchText { get; set; }
+        public int Page { get; set; }
+        public int PageSize { get; set; }
+    }
+
+    public class SearchBillContainerTypesRequest
+    {
+        public SearchBillContainerTypesRequest()
         {
             Page = 1;
             PageSize = 20;

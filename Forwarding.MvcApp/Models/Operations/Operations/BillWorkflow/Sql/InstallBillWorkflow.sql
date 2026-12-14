@@ -3,7 +3,7 @@ GO
 
 -- Fresh installation for document extraction and bill workflow (Phases 1, 2 and 3).
 -- Run the whole file in the restored application database before enabling DocAi.
--- Existing Operations, Customers, Ports and Users tables are prerequisites.
+-- Existing Operations, Customers, Ports, ContainerTypes and Users tables are prerequisites.
 -- Creates final table definitions directly: no ALTER/rename migration sequence.
 -- GUID IDs and the singular foreign-key name AIDocumentExtractionID are retained.
 -- Audit dates use local server/application time.
@@ -28,17 +28,20 @@ IF ISNULL(CONVERT(int, SERVERPROPERTY('ProductMajorVersion')), 0) < 13
 IF @@TRANCOUNT <> 0
     THROW 51000, 'Run this setup outside an existing transaction; it owns one transaction for all database changes.', 1;
 IF OBJECT_ID(N'dbo.Operations', N'U') IS NULL OR OBJECT_ID(N'dbo.Customers', N'U') IS NULL
-   OR OBJECT_ID(N'dbo.Ports', N'U') IS NULL OR OBJECT_ID(N'dbo.Users', N'U') IS NULL
-    THROW 51000, 'Select the restored application database containing Operations, Customers, Ports and Users.', 1;
+   OR OBJECT_ID(N'dbo.Ports', N'U') IS NULL OR OBJECT_ID(N'dbo.ContainerTypes', N'U') IS NULL
+   OR OBJECT_ID(N'dbo.Users', N'U') IS NULL
+    THROW 51000, 'Select the restored application database containing Operations, Customers, Ports, ContainerTypes and Users.', 1;
 IF NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Customers') AND name = N'ID' AND system_type_id = TYPE_ID(N'int'))
    OR NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Ports') AND name = N'ID' AND system_type_id = TYPE_ID(N'int'))
+   OR NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.ContainerTypes') AND name = N'ID' AND system_type_id = TYPE_ID(N'int'))
    OR NOT EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.Operations') AND name = N'ID' AND system_type_id = TYPE_ID(N'bigint'))
-    THROW 51000, 'Expected Customers.ID and Ports.ID as int, and Operations.ID as bigint. Review the target database schema.', 1;
+    THROW 51000, 'Expected Customers.ID, Ports.ID and ContainerTypes.ID as int, and Operations.ID as bigint. Review the target database schema.', 1;
 -- An old singular table is intentionally rejected, never silently abandoned or renamed.
 IF OBJECT_ID(N'dbo.AIDocumentExtraction', N'U') IS NOT NULL
     THROW 51000, 'The old singular extraction table exists. This file is for a fresh restored database, not a data migration.', 1;
 IF OBJECT_ID(N'dbo.AIDocumentExtractions', N'U') IS NOT NULL OR OBJECT_ID(N'dbo.AIDocumentBills', N'U') IS NOT NULL
    OR OBJECT_ID(N'dbo.CustomerAliases', N'U') IS NOT NULL OR OBJECT_ID(N'dbo.PortAliases', N'U') IS NOT NULL
+   OR OBJECT_ID(N'dbo.ContainerTypeAliases', N'U') IS NOT NULL
    OR OBJECT_ID(N'dbo.DocAiIdentity', N'U') IS NOT NULL OR TYPE_ID(N'dbo.AIDocumentBillRows') IS NOT NULL
     THROW 51000, 'Feature objects already exist. This is an initial-install script; no existing tables, types or records are replaced.', 1;
 BEGIN TRY
@@ -211,6 +214,27 @@ BEGIN TRY
     );
     CREATE UNIQUE INDEX UX_PortAliases_Port_Hash ON dbo.PortAliases(PortID, AliasHash);
     CREATE INDEX IX_PortAliases_Hash_Active ON dbo.PortAliases(AliasHash, IsActive) INCLUDE (PortID, NormalizedAlias, Alias);
+
+    -- 6. Container-type aliases are learned at final reference confirmation, never while saving a step.
+    CREATE TABLE dbo.ContainerTypeAliases
+    (
+        ID bigint IDENTITY(1,1) NOT NULL,
+        ContainerTypeID int NOT NULL,
+        Alias nvarchar(500) NOT NULL,
+        NormalizedAlias nvarchar(500) NOT NULL,
+        AliasHash binary(32) NOT NULL,
+        IsActive bit NOT NULL CONSTRAINT DF_ContainerTypeAliases_IsActive DEFAULT (1),
+        CreatedBy int NOT NULL,
+        CreatedAt datetime2(7) NOT NULL CONSTRAINT DF_ContainerTypeAliases_CreatedAt DEFAULT (SYSDATETIME()),
+        SourceAIDocumentBillID uniqueidentifier NULL,
+        CONSTRAINT PK_ContainerTypeAliases PRIMARY KEY (ID),
+        CONSTRAINT FK_ContainerTypeAliases_ContainerTypes FOREIGN KEY (ContainerTypeID) REFERENCES dbo.ContainerTypes(ID),
+        CONSTRAINT CK_ContainerTypeAliases_Name CHECK (LEN(NormalizedAlias) > 0),
+        CONSTRAINT CK_ContainerTypeAliases_Hash CHECK (AliasHash = CONVERT(binary(32), HASHBYTES('SHA2_256', NormalizedAlias)))
+    );
+    CREATE UNIQUE INDEX UX_ContainerTypeAliases_Type_Hash ON dbo.ContainerTypeAliases(ContainerTypeID, AliasHash);
+    CREATE INDEX IX_ContainerTypeAliases_Hash_Active ON dbo.ContainerTypeAliases(AliasHash, IsActive)
+        INCLUDE (ContainerTypeID, NormalizedAlias, Alias);
 
     -- Supports Phase 3's transactional duplicate-house check.
     CREATE INDEX IX_Operations_BillWorkflow_HouseNumber ON dbo.Operations(HouseNumber) INCLUDE (ID, MasterOperationID) WHERE BLType = 2;

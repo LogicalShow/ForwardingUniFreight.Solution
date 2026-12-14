@@ -41,12 +41,17 @@ namespace BillWorkflow.Common.Validation
         public const string DuplicateBillContainer = "The same container number appears more than once in this bill.";
         public const string ContainerTypeAssignmentsInvalid = "Container-type assignments must refer to positions in this bill's Containers list.";
         public const string ContainerTypeNotAvailable = "The assigned container type ID must exist and be active.";
+        public const string ContainerTypeSelectionsInvalid = "The saved container-type selections do not match this bill. Review and confirm every container-type lookup.";
+        public const string ContainerTypeAliasConflict = "This container-type alias has another active mapping or a disabled mapping. Confirm with RememberAlias=false or review the container-type aliases.";
+        public const string ContainerTypeIdRequired = "A positive container type ID is required.";
+        public const string InvalidContainerTypeScope = "An existing master context and active user are required for container-type lookup.";
+        public const string UnsupportedContainerTypeLookup = "Supply a container-type lookup requirement.";
         public const string BillShapeRequired = "Each item must be a BillOfLading object.";
         public const string BillUnreadable = "The bill could not be read.";
         public const string ConfirmedBillRequestRequired = "Supply a bill review ID and positive confirmed version.";
         public const string ConfirmationRequestRequired = "Supply BillReviewId and a positive ExpectedVersion. Save the required reference selections before confirming.";
-        public const string SubmitReferenceStepRequestRequired = "Supply BillReviewId, a positive ExpectedVersion, LookupKey, a positive Id and a supported ResolutionMethod.";
-        public const string ValidatedProgressRequired = "BillReviewId, one validated reference, acting user and expected version are required.";
+        public const string SubmitReferenceStepRequestRequired = "Supply BillReviewId, a positive ExpectedVersion, StepKey and exactly one selection for every lookup in that step. Each selection requires a unique LookupKey, a positive Id and a supported ResolutionMethod.";
+        public const string ValidatedProgressRequired = "BillReviewId, validated references with unique lookup keys for one step, acting user and expected version are required.";
         public const string SavedReferenceNotAvailable = "The saved {0} selection is no longer eligible or its scanned source changed. Select it again.";
         public const string SavedReferencesChanged = "The saved reference selections no longer match this bill's lookup requirements. Review them before confirming.";
         public const string ConnectionRequired = "The host database connection is required.";
@@ -67,7 +72,7 @@ namespace BillWorkflow.Common.Validation
         public const string InvalidFieldValue = "The extracted value does not match the field's expected type.";
         public const string InvalidResolutionMethod = "Supply a supported resolution method.";
         public const string LookupInputsRequired = "A lookup requirement and context are required.";
-        public const string LookupRequirementsInvalid = "Each lookup requires a unique key, a role, a resolver key and a display name.";
+        public const string LookupRequirementsInvalid = "Each lookup requires a step key, a unique lookup key, a role, a resolver key, a display name and a source with FieldPath and ItemIndexes.";
         public const string MasterContextChanged = "The master context changed. Start the review of this document again.";
         public const string MasterIdRequired = "A positive existing master-operation ID is required.";
         public const string MasterNotFound = "The master operation was not found or is not accessible.";
@@ -81,9 +86,10 @@ namespace BillWorkflow.Common.Validation
         public const string UnsupportedTransportType = "Port lookup requires an ocean, air or inland operation.";
         public const string ReferenceRequired = "Select the required {0} ID.";
         public const string ReferenceResolutionChanged = "The selected ID or resolution method no longer agrees with matching. Resolve again before confirming it.";
-        public const string ReferenceResolutionRequestRequired = "Supply BillReviewId, a positive ExpectedVersion and LookupKey.";
+        public const string ReferenceResolutionRequestRequired = "Supply BillReviewId, a positive ExpectedVersion and StepKey.";
         public const string ReferenceResolverNotAvailable = "The requested reference resolver is not available yet.";
         public const string ReferenceLookupNotAvailable = "The requested lookup is not enabled for this bill.";
+        public const string ReferenceStepNotAvailable = "The requested reference step is not available for this bill yet.";
         public const string ReferenceSearchValueMissing = "The scanned {0} name is missing or unusable for matching. Select an eligible {1} ID.";
         public const string ReferenceSelectionRequired = "Supply a reference LookupKey and positive Id.";
         public const string RequiredReferencesNotConfirmed = "Confirm the required {0} ID before continuing.";
@@ -91,7 +97,6 @@ namespace BillWorkflow.Common.Validation
         public const string StoredContextInvalid = "Invalid stored review context.";
         public const string UnsupportedReferenceConfirmation = "Confirmation cannot validate the {0} reference yet.";
         public const string UnsupportedCustomerLookup = "Supply a shipper or consignee customer requirement.";
-        public const string TemporaryContainerTypeIdRequired = "A positive temporary container type ID is required.";
         public const string UnsupportedDirection = "Stage 1 supports import and export master operations.";
         public const string UserRequired = "An authenticated application user is required.";
         public const string ValidatedConfirmationRequired = "BillReviewId, acting user and expected version are required.";

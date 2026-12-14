@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using BillWorkflow.Common.Abstractions;
 using BillWorkflow.Common.Contracts;
@@ -14,10 +15,10 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         private readonly DocumentReviewService reviews;
         private readonly BillContextProvider contexts;
         private readonly IPortDirectory ports;
-        private readonly TemporaryContainerTypeProvider containerTypes;
+        private readonly IContainerTypeDirectory containerTypes;
 
         public BillWritePreparationService(int userId, DocumentReviewService reviews, BillContextProvider contexts,
-            IPortDirectory ports, TemporaryContainerTypeProvider containerTypes)
+            IPortDirectory ports, IContainerTypeDirectory containerTypes)
         {
             if (reviews == null || contexts == null || ports == null || containerTypes == null)
                 throw new ArgumentNullException(BillWorkflowMessages.ServiceDependenciesRequired);
@@ -47,12 +48,22 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             var consigneeId = GetAcceptedId(review, "Consignee");
             var loadingPort = RequirePort(review, "PortOfLoading");
             var dischargePort = RequirePort(review, "PortOfDischarge");
-            var typeIds = containerTypes.GetContainerTypeIds(review.Bill.Containers);
+            var typeIds = GetContainerTypeIds(review);
             return new BillWriteSources
             {
                 Review = review, Master = master, ShipperID = shipperId, ConsigneeID = consigneeId,
                 PortOfLoading = loadingPort, PortOfDischarge = dischargePort, ContainerTypeIds = typeIds
             };
+        }
+
+        private IReadOnlyDictionary<int, int> GetContainerTypeIds(ConfirmedBill review)
+        {
+            var assignments = new ContainerTypeAssignmentBuilder().Build(review.ReferenceResolutions);
+            foreach (var typeId in assignments.Values.Distinct())
+                if (containerTypes.GetById(typeId, review.Context, userId) == null)
+                    throw new DocumentReviewException(DocumentReviewFailure.Conflict,
+                        BillWorkflowCodes.ContainerTypeNotAvailable, BillWorkflowMessages.ContainerTypeNotAvailable);
+            return assignments;
         }
 
         private PortRecord RequirePort(ConfirmedBill review, string role)

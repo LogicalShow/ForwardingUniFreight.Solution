@@ -21,6 +21,7 @@ namespace Forwarding.MvcApp.DocAi
         public string DocumentTypeCode;
         public string ShippingLineCode;
         public bool Reprocess;
+        public string OriginalFileName;
     }
 
     // Carries one stored document and its persisted bills to the screen.
@@ -267,7 +268,8 @@ DECLARE @claimToken uniqueidentifier = NEWID();
 UPDATE TOP (@batchSize) dbo.AIDocumentExtractions
 SET LastCheckedAt = GETDATE(), ClaimToken = @claimToken
 OUTPUT inserted.ID, inserted.ExtractionStatus, inserted.RemoteJobId, inserted.RemoteRunNo, inserted.ClaimToken,
-       inserted.StoredFileName, inserted.RequestedDocumentTypeCode, inserted.RequestedShippingLineCode, inserted.Reprocess
+       inserted.StoredFileName, inserted.RequestedDocumentTypeCode, inserted.RequestedShippingLineCode, inserted.Reprocess,
+       inserted.OriginalFileName
 WHERE (@localId IS NULL OR ID = @localId) AND IsDemo = @isDemo
   AND (   (ExtractionStatus = 'Pending' AND (NextSubmitAt IS NULL OR NextSubmitAt <= GETDATE()))
        OR (@remotePolling = 1 AND ExtractionStatus = 'Submitted'
@@ -867,7 +869,8 @@ ORDER BY CreatedAt, ID;";
                 StoredFileName = reader.GetString(5),
                 DocumentTypeCode = reader.GetString(6),
                 ShippingLineCode = reader.IsDBNull(7) ? null : reader.GetString(7),
-                Reprocess = reader.GetBoolean(8)
+                Reprocess = reader.GetBoolean(8),
+                OriginalFileName = reader.GetString(9)
             };
         }
 

@@ -567,8 +567,8 @@ namespace Forwarding.MvcApp.DocAi
 
         private static void AddSubmissionFields(MultipartFormDataContent form, ClaimedRow row, byte[] file)
         {
-            // The service never uses the supplied name as a path.
-            form.Add(new ByteArrayContent(file), "file", "document");
+            // The service shows this name in its usage reports; it never uses it as a path.
+            form.Add(new ByteArrayContent(file), "file", UploadFileName(row.OriginalFileName));
             form.Add(new StringContent(row.DocumentTypeCode), "documentType");
             if (!string.IsNullOrEmpty(row.ShippingLineCode))
             {
@@ -581,6 +581,15 @@ namespace Forwarding.MvcApp.DocAi
             }
 
             form.Add(new StringContent(row.LocalId.ToString()), "clientRequestId");
+        }
+
+        // A quote, a backslash or a control character can break the upload header, and an emoji would arrive damaged.
+        private static string UploadFileName(string originalFileName)
+        {
+            char[] name = (originalFileName ?? "").Trim()
+                .Select(c => c == '"' || c == '\\' || char.IsControl(c) || char.IsSurrogate(c) ? '_' : c)
+                .ToArray();
+            return name.Length == 0 ? "document" : new string(name);
         }
 
         private static async Task ProcessSendResponse(ClaimedRow row, HttpResponseMessage response)

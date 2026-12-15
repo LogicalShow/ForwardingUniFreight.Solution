@@ -1,15 +1,17 @@
 // Server-backed review screens. Server text is rendered only through DocAiExtract_Node/textContent.
 var DocAiReview_Steps = [
-    // Every step is matched by the review service (ResolveReferences with its lookupKey), in the service's order;
+    // Every step is matched by the review service (ResolveReferences with its stepKey), in the service's order. Each of
+    // these steps has one lookup (lookupKey), so one match to choose and one selection to save;
     // "Search all" uses SearchCustomers (with the step's lookupKey) or SearchPorts.
-    { key: "shipper", lookupKey: "Shipper", title: "Shipper", short: "Shipper", noun: "shipper", plural: "shippers", source: "shipperName" },
-    { key: "consignee", lookupKey: "Consignee", title: "Consignee", short: "Consignee", noun: "consignee", plural: "consignees", source: "consigneeName" },
-    { key: "pol", lookupKey: "PortOfLoading", title: "Port of Loading", short: "Port of loading", noun: "port", plural: "ports", source: "portOfLoading", port: true },
-    { key: "pod", lookupKey: "PortOfDischarge", title: "Port of Discharge", short: "Port of discharge", noun: "port", plural: "ports", source: "portOfDischarge", port: true }
+    { key: "shipper", stepKey: "Shipper", lookupKey: "Shipper", title: "Shipper", short: "Shipper", noun: "shipper", plural: "shippers", source: "shipperName" },
+    { key: "consignee", stepKey: "Consignee", lookupKey: "Consignee", title: "Consignee", short: "Consignee", noun: "consignee", plural: "consignees", source: "consigneeName" },
+    { key: "pol", stepKey: "PortOfLoading", lookupKey: "PortOfLoading", title: "Port of Loading", short: "Port of loading", noun: "port", plural: "ports", source: "portOfLoading", port: true },
+    { key: "pod", stepKey: "PortOfDischarge", lookupKey: "PortOfDischarge", title: "Port of Discharge", short: "Port of discharge", noun: "port", plural: "ports", source: "portOfDischarge", port: true }
     // Agent and Vessel steps removed for now. To restore, add back:
     // { key: "agent", title: "Agent", short: "Agent", noun: "agent", plural: "agents", source: null },
     // { key: "vessel", title: "Vessel", short: "Vessel", noun: "vessel", plural: "vessels", source: "vesselName" }
 ];
+var DocAiReview_ContainerStep = "ContainerTypes";   // the service's step after these, only on a bill with containers
 var DocAiReview_LowConfidence = 0.8;   // values read with a confidence below this get the "Low confidence" badge
 var DocAiReview_CompletedStatus = "Completed"; // bill status once Phase 3 (CompleteBill) has inserted the house B/L; shown as "Completed"
 
@@ -26,7 +28,7 @@ function DocAiReview_HouseAdded() {
 function DocAiReview_Element(doc) {
     var root = DocAiExtract_Node("div", null, "docai-review");
     var data = doc.details || {}, bills = [];
-    var state = { choices: {} }, busy = false, screen = 0;
+    var state = { choices: {}, containerChoices: {}, foldedBill: null }, busy = false, screen = 0;
     var generation = DocAiExtract_Generation;
     var node = DocAiExtract_Node;
 
@@ -74,7 +76,7 @@ function DocAiReview_Element(doc) {
     function name(option) { return option ? option.Name || option.LocalName || String(option.Id) : "\u2014"; }
     function loadList(notice, danger) {
         request("GetDocumentReview", { AIDocumentExtractionID: doc.localId }, function (summary) {
-            state.choices = {};
+            state.choices = {}; state.containerChoices = {}; state.foldedBill = null;
             bills = (summary.BillReviews || []).map(function (b) {
                 return { id: b.BillReviewId, billIndex: b.BillIndex, version: b.Version, status: b.ReviewStatus,
                     blNumber: b.BillOfLadingNumber, shipperName: b.ShipperName, consigneeName: b.ConsigneeName,
@@ -95,13 +97,21 @@ function DocAiReview_Element(doc) {
             ? (data.billsOfLading || []).concat(data.unidentifiedBillsOfLading || [])[summary.billIndex] || {}
             : { fields: data.header, containers: data.containers };
         summary.version = detail.Version; summary.status = detail.ReviewStatus;
-        summary.issues = detail.Issues || []; summary.readable = !!b;
+        // A value that could not be read, or a saved choice that is no longer valid, is settled in the steps: the service
+        // lets the bill go on, so these are notes. Any other issue blocks Proceed.
+        var settled = ["REFERENCE_SEARCH_VALUE_MISSING", "SAVED_REFERENCE_NOT_AVAILABLE"];
+        summary.issues = (detail.Issues || []).filter(function (x) { return settled.indexOf(x.Code) < 0; });
+        summary.notes = (detail.Issues || []).filter(function (x) { return settled.indexOf(x.Code) >= 0; });
+        summary.readable = !!b;
         if (!b) return summary;
         var map = { blNumber: "BillOfLadingNumber", issueDate: "DateOfIssue", shipperName: "ShipperName", shipperAddress: "ShipperAddress",
             consigneeName: "ConsigneeName", consigneeAddress: "ConsigneeAddress", notifyParty: "NotifyParty", vesselName: "VesselName",
             voyageNumber: "VoyageNumber", portOfLoading: "PortOfLoading", portOfDischarge: "PortOfDischarge", bookingNumber: "BookingNumber",
             hsCode: "HSCode", freightTerms: "FreightTerms", grossWeight: "TotalGrossWeightKg" };
         Object.keys(map).forEach(function (key) { summary[key] = b[map[key]]; });
+        // The container types to match: one lookup per different type ({ LookupKey, SearchValue, Source.ItemIndexes }).
+        var containerStep = (detail.ReferenceSteps || []).filter(function (x) { return x.StepKey == DocAiReview_ContainerStep; })[0];
+        summary.containerLookups = containerStep ? containerStep.Lookups || [] : [];
         summary.fieldInfo = fields(source.fields, aliases);
         if (doc.resultType == "cargo-manifest.v1") {
             var header = fields(data.header, aliases);
@@ -162,9 +172,10 @@ function DocAiReview_Element(doc) {
         parent.appendChild(box); return box;
     }
     function plain(text) { return text == null ? "" : String(text).trim(); }
-    function footer(index, buttons) {
+    // "Back to all (n)": from any screen of a bill back to the file's list. Saved steps are kept (the bill is In Progress there).
+    function footer(buttons) {
         var bar = node("div", null, "clearfix m-t-sm docai-review-footer");
-        bar.appendChild(node("span", "Showing BL " + (index + 1) + " of " + bills.length, "pull-left text-muted text-sm m-t-xs"));
+        if (bills.length > 1) button(bar, "Back to all (" + bills.length + ")", null, "btn btn-default btn-sm pull-left", function () { list(); top(); });
         var right = node("div", null, "pull-right"); bar.appendChild(right);
         buttons(right);
         root.appendChild(bar);
@@ -268,9 +279,35 @@ function DocAiReview_Element(doc) {
         }
     }
 
+    // Makes the "Bill of Lading Details" strip open and close the cards below it (open by default). The choice is kept
+    // from step to step for the same bill (state.foldedBill). Returns the element that holds the cards.
+    // Styles: .docai-review-fold in _ExtractWithAiModal.cshtml.
+    function foldable(parent, strip, title, index) {
+        var content = node("div"), toggle = node("button", null, "docai-review-fold-toggle"), icon = node("i");
+        content.id = "divDocAiReview-billDetails";
+        toggle.type = "button"; toggle.setAttribute("aria-controls", content.id);
+        icon.setAttribute("aria-hidden", "true"); toggle.appendChild(icon);
+        while (title.firstChild) toggle.appendChild(title.firstChild);
+        title.appendChild(toggle);
+        function show() {
+            var open = state.foldedBill !== index;
+            content.className = open ? "" : "hide";
+            icon.className = "fa fa-fw " + (open ? "fa-angle-down" : "fa-angle-right");
+            toggle.setAttribute("aria-expanded", String(open));
+        }
+        strip.className += " docai-review-fold";
+        strip.onclick = function (e) {   // the whole strip, the button included
+            if (!toggle.contains(e.target) && String(window.getSelection())) return;   // selecting the BL number to copy it
+            state.foldedBill = state.foldedBill === index ? null : index; show();
+        };
+        show(); parent.appendChild(content);
+        return content;
+    }
+
     // resolved (Phase 3): the matched records' names by field (shipperName, consigneeName, portOfLoading,
     // portOfDischarge). Those fields show the resolved name, with the B/L value as the original to compare.
-    function billDetails(parent, b, resolved) {
+    // foldIndex (matching steps only): the bill's index, to make the section collapsible.
+    function billDetails(parent, b, resolved, foldIndex) {
         var info = b.fieldInfo || {};   // per field: { confidence, page }
         resolved = resolved || {};
         function shown(key) { return resolved[key] != null ? resolved[key] : b[key]; }
@@ -282,6 +319,7 @@ function DocAiReview_Element(doc) {
         var ids = node("div", null, "pull-right row docai-review-ids");
         value(ids, "BL number", b.blNumber, "col-xs-7", info.blNumber); value(ids, "Date of issue", b.issueDate, "col-xs-5", info.issueDate);
         body.appendChild(ids); strip.appendChild(body); parent.appendChild(strip);
+        if (foldIndex != null) parent = foldable(parent, strip, title, foldIndex);
 
         // Parties across the full width: Shipper | Consignee | Notify parties. A grid (.docai-review-parties) puts the
         // names on one line and the addresses on the next, so Shipper and Consignee are always the same height (and so
@@ -321,8 +359,13 @@ function DocAiReview_Element(doc) {
         containers.forEach(function (c, i) {
             var r = node("tr"); r.appendChild(node("td", i + 1));
             ["containerNumber", "sealNumber", "containerType", "packages", "grossWeightKg", "measurementCbm"].forEach(function (key) {
-                var mark = lowMark((c.fieldInfo || {})[key]);
-                var td = node("td", c[key] == null ? "\u2014" : c[key], key == "containerNumber" ? "font-bold" : null);
+                // Phase 3: the container type chosen in Step 5, marked Passed when it differs from the B/L text.
+                var text = c[key], chosen = key == "containerType" && resolved.containerTypes ? resolved.containerTypes[i] : null;
+                var changed = chosen != null && plainType(chosen) != plainType(c[key]);
+                if (chosen != null) text = chosen;
+                var mark = changed ? null : lowMark((c.fieldInfo || {})[key]);
+                var td = node("td", text == null ? "\u2014" : text, key == "containerNumber" ? "font-bold" : null);
+                if (changed) td.appendChild(node("span", "Passed", "label label-info m-l-xs"));
                 if (mark) td.appendChild(mark);
                 r.appendChild(td);
             });
@@ -331,39 +374,24 @@ function DocAiReview_Element(doc) {
         wrap.appendChild(table); cBody.appendChild(wrap);
     }
 
-    // Pager between the bills' details, built like the solution's other pagers (InitiPaging in mainapp.master.js):
-    // the bootstrap-paginator plugin, size "small" -> 1 2 3 4 5 > >>.
-    function pager(bar, index) {
-        var jq = jQuery.fn.bootstrapPaginator ? jQuery : $;
-        if (bills.length < 2 || !jq.fn.bootstrapPaginator) return;
-        var wrap = node("div", null, "docai-review-pager"), div = node("div");   // the plugin resets its own element's classes
-        wrap.appendChild(div);
-        bar.insertBefore(wrap, bar.lastChild);   // after "Showing BL x of n", before the buttons
-        jq(div).bootstrapPaginator({
-            size: "small",
-            currentPage: index + 1,
-            totalPages: bills.length,
-            onPageClicked: function (e, originalEvent, type, page) {
-                if (originalEvent && originalEvent.preventDefault) originalEvent.preventDefault();
-                if (valid() && !busy && page - 1 != index) open(page - 1);   // a finished bill opens on Phase 3, like from the list
-            }
-        });
-    }
-
     function details(index) {
         request("GetBillReview/" + encodeURIComponent(bills[index].id), null, function (detail) {
             var bill = mapBill(detail, bills[index]);
-            bill.resume = { refs: detail.ResolvedReferences || [], next: detail.NextLookupKey || null };   // steps already saved
+            bill.resume = { refs: detail.ResolvedReferences || [], next: detail.NextStepKey || null };   // steps already saved
             clear(); top(); dialogFooter(false); uploadArea(false);
             if (bill.issues.length) {
                 var issues = node("div", null, "alert alert-danger");
                 bill.issues.forEach(function (issue) { issues.appendChild(node("div", issue.Message)); }); root.appendChild(issues);
             }
+            if (bill.notes.length && !bill.issues.length) {   // the same note can come once per container type: shown once
+                var notes = node("div", null, "alert alert-warning");
+                messages({ ValidationErrors: bill.notes, Message: bill.notes[0].Message }).forEach(function (m) { notes.appendChild(node("div", m)); });
+                root.appendChild(notes);
+            }
             if (bill.readable) billDetails(root, bill);
             else if (!bill.issues.length) root.appendChild(node("div", "This bill could not be read.", "alert alert-danger"));
-            footer(index, function (right) {
-                pager(right.parentNode, index);
-                button(right, "Back", null, "btn btn-default btn-sm", function () { list(); });
+            footer(function (right) {
+                if (bills.length < 2) button(right, "Back", null, "btn btn-default btn-sm", function () { list(); });
                 var proceed = button(right, "Proceed", null, "btn btn-primary btn-sm m-l-xs", function () { resolve(index); });
                 proceed.disabled = !bill.readable || bill.issues.length > 0 || finished(bill);
             });
@@ -379,12 +407,12 @@ function DocAiReview_Element(doc) {
     function open(index) {
         if (finished(bills[index])) reopenReview(index); else if (inProgress(bills[index])) continueReview(index); else details(index);
     }
-    // Continue: load the bill's saved steps, then resume at the next unsaved one (resolve -> NextLookupKey), or on Review
+    // Continue: load the bill's saved steps, then resume at the next unsaved one (resolve -> NextStepKey), or on Review
     // when every step is saved. A bill that can't go on (unreadable, issues, or finished meanwhile) shows its details.
     function continueReview(index) {
         request("GetBillReview/" + encodeURIComponent(bills[index].id), null, function (detail) {
             var bill = mapBill(detail, bills[index]);
-            bill.resume = { refs: detail.ResolvedReferences || [], next: detail.NextLookupKey || null };
+            bill.resume = { refs: detail.ResolvedReferences || [], next: detail.NextStepKey || null };
             if (!bill.readable || bill.issues.length > 0 || finished(bill)) { details(index); return; }
             resolve(index);
         });
@@ -401,6 +429,7 @@ function DocAiReview_Element(doc) {
                     : { mode: "notFound" };
                 state.choices[index + "." + s.key] = { value: saved ? saved.option : null, how: saved ? saved.how : "search" };
             });
+            restoreContainers(index, detail.ResolvedReferences);
             create(index);
         });
     }
@@ -414,7 +443,7 @@ function DocAiReview_Element(doc) {
         return { option: { Id: r.Id, Name: r.Name }, method: method, how: how, searchValue: r.SearchValue, sourceParty: r.SourceParty };
     }
     // Proceed: start from the first step, or - when steps were already saved (an earlier, unfinished review) - keep
-    // those choices and continue at the next unsaved step (NextLookupKey), or on Review when every step is saved.
+    // those choices and continue at the next unsaved step (NextStepKey), or on Review when every step is saved.
     function resolve(index) {
         var bill = bills[index], resume = bill.resume || { refs: [] };
         bill.matching = {}; bill.saved = {};
@@ -425,22 +454,25 @@ function DocAiReview_Element(doc) {
             state.choices[index + "." + s.key] = { value: saved.option, how: saved.how };
             bill.saved[s.key] = { Id: saved.option.Id, method: saved.method, searchValue: saved.searchValue, sourceParty: saved.sourceParty };
         });
+        bill.containerMatching = null; restoreContainers(index, resume.refs);
         if (!resume.refs.length) { step(index, 0); return; }
-        var next = DocAiReview_Steps.filter(function (s) { return s.lookupKey == resume.next; })[0];
+        var next = DocAiReview_Steps.filter(function (s) { return s.stepKey == resume.next; })[0];
         if (next) step(index, DocAiReview_Steps.indexOf(next));
-        else if (!resume.next && DocAiReview_Steps.every(function (s) { return bill.saved[s.key]; })) review(index);
+        else if (DocAiReview_Steps.every(function (s) { return bill.saved[s.key]; })) { if (resume.next) containers(index); else review(index); }
         else step(index, 0);
     }
     // One step's match from the review service: found (Match), suggestions (Candidates) or not found.
     function resolveStep(index, s, done) {
         var bill = bills[index];
-        request("ResolveReferences", { BillReviewId: bill.id, ExpectedVersion: bill.version, LookupKey: s.lookupKey }, function (r) {
+        request("ResolveReferences", { BillReviewId: bill.id, ExpectedVersion: bill.version, StepKey: s.stepKey }, function (r) {
             bill.version = r.Version;
             applyResolution(bill, s, r);
             done();
         });
     }
-    function applyResolution(bill, s, r) {
+    // resolution: the step's answer, { StepKey, Lookups: [one result per lookup] }.
+    function applyResolution(bill, s, resolution) {
+        var r = (resolution.Lookups || []).filter(function (x) { return x.LookupKey == s.lookupKey; })[0] || {};
         var candidates = r.Candidates || [];
         if (s.port) [r.Match].concat(candidates).forEach(portName);
         bill.matching = bill.matching || {};
@@ -457,15 +489,16 @@ function DocAiReview_Element(doc) {
         bill.saved = bill.saved || {};
         var last = bill.saved[s.key];
         if (last && last.Id == c.value.Id && last.method == method) { done(); return; }
-        request("SubmitReferenceStep", { BillReviewId: bill.id, ExpectedVersion: bill.version, LookupKey: s.lookupKey,
-            Id: c.value.Id, ResolutionMethod: method }, function (r) {
+        request("SubmitReferenceStep", { BillReviewId: bill.id, ExpectedVersion: bill.version, StepKey: s.stepKey,
+            Selections: [{ LookupKey: s.lookupKey, Id: c.value.Id, ResolutionMethod: method }] }, function (r) {
             var p = r.Progress || {};
             if (p.Version) bill.version = p.Version;
             if (p.ReviewStatus) bill.status = p.ReviewStatus;
             bill.saved[s.key] = { Id: c.value.Id, method: method, searchValue: m.searchValue };
             // The service resolves the next unsaved reference too; use it when it is the step we are going to.
             var next = DocAiReview_Steps[n + 1], nr = r.NextResolution;
-            if (next && nr && nr.LookupKey == next.lookupKey && !(bill.matching || {})[next.key]) applyResolution(bill, next, nr);
+            if (next && nr && nr.StepKey == next.stepKey && !(bill.matching || {})[next.key]) applyResolution(bill, next, nr);
+            else if (!next && nr && nr.StepKey == DocAiReview_ContainerStep && !bill.containerMatching) applyContainers(bill, nr);
             done();
         }, false, function (e) {
             // The match changed since the step was shown, or the chosen customer / port is no longer available:
@@ -483,25 +516,45 @@ function DocAiReview_Element(doc) {
     }
     function staleReference(e) {
         return !!e && (e.Code == "REFERENCE_RESOLUTION_CHANGED" || (e.ValidationErrors || []).some(function (v) {
-            return v.Code == "CUSTOMER_NOT_AVAILABLE" || v.Code == "PORT_NOT_AVAILABLE";
+            return v.Code == "CUSTOMER_NOT_AVAILABLE" || v.Code == "PORT_NOT_AVAILABLE" || v.Code == "CONTAINER_TYPE_NOT_AVAILABLE";
         }));
     }
-    // Confirm refused: the steps named in the issues ("ResolvedReferences.<LookupKey>"), in step order.
-    function affectedSteps(e) {
-        var keys = ((e && e.ValidationErrors) || []).filter(function (v) {
-            return ["REFERENCE_REQUIRED", "SAVED_REFERENCE_NOT_AVAILABLE", "CUSTOMER_NOT_AVAILABLE", "PORT_NOT_AVAILABLE"].indexOf(v.Code) >= 0;
+    function aliasConflict(e) { return !!e && ["CUSTOMER_ALIAS_CONFLICT", "PORT_ALIAS_CONFLICT", "CONTAINER_TYPE_ALIAS_CONFLICT"].indexOf(e.Code) >= 0; }
+    // Confirm refused: the lookups named in the issues ("ResolvedReferences.<LookupKey>"), then their steps in step order.
+    function affectedKeys(e) {
+        return ((e && e.ValidationErrors) || []).filter(function (v) {
+            return ["REFERENCE_REQUIRED", "SAVED_REFERENCE_NOT_AVAILABLE", "CUSTOMER_NOT_AVAILABLE", "PORT_NOT_AVAILABLE",
+                "CONTAINER_TYPE_NOT_AVAILABLE", "CONTAINER_TYPE_SELECTIONS_INVALID"].indexOf(v.Code) >= 0;
         }).map(function (v) { return String(v.FieldPath || "").replace(/^ResolvedReferences\./, ""); });
+    }
+    function affectedSteps(e) {
+        var keys = affectedKeys(e);
         return DocAiReview_Steps.filter(function (s) { return keys.indexOf(s.lookupKey) >= 0; });
+    }
+    function affectedContainers(index, e) {
+        var keys = affectedKeys(e);
+        return containerGroups(bills[index]).map(function (g) { return g.key; }).filter(function (key) { return keys.indexOf(key) >= 0; });
+    }
+    // Match the container types again: the given ones lose their choice, the others keep theirs. All are saved again.
+    function forgetContainers(index, keys) {
+        keys.forEach(function (key) { delete (state.containerChoices[index] || {})[key]; });
+        bills[index].containerMatching = null; bills[index].savedContainers = null;
     }
     // Ports are shown as "Name (CODE)", like the ports list.
     function portName(p) { if (p && p.Code && p.Name) p.Name = p.Name + " (" + p.Code + ")"; }
 
     // ---- matching steps --------------------------------------------------------------------------------------
-    function trail(current) {
-        var span = node("span", null, "pull-right text-muted text-sm font-normal");
-        DocAiReview_Steps.map(function (s) { return s.title; }).concat(["Review"]).forEach(function (t, i) {
-            if (i) span.appendChild(document.createTextNode(" → "));
-            span.appendChild(node(i == current ? "strong" : "span", t));
+    // Step trail in the panel heading: done steps carry a check, the current one is bold, the next ones are lighter.
+    // Styles: .docai-review-trail in _ExtractWithAiModal.cshtml.
+    function trail(current, b) {
+        var span = node("span", null, "pull-right text-muted text-sm font-normal docai-review-trail");
+        DocAiReview_Steps.map(function (s) { return s.title; }).concat(hasContainers(b) ? ["Container Type", "Review"] : ["Review"]).forEach(function (t, i) {
+            if (i) { var sep = node("i", null, "fa fa-angle-right docai-review-trail-sep"); sep.setAttribute("aria-hidden", "true"); span.appendChild(sep); }
+            var item = node(i == current ? "strong" : "span", null, "docai-review-trail-step" + (i < current ? " is-done" : i == current ? " is-current" : ""));
+            if (i < current) { var check = node("i", null, "fa fa-check"); check.setAttribute("aria-hidden", "true"); item.appendChild(check); }
+            if (i == current) item.setAttribute("aria-current", "step");
+            item.appendChild(document.createTextNode(t));
+            span.appendChild(item);
         });
         return span;
     }
@@ -586,7 +639,7 @@ function DocAiReview_Element(doc) {
         var extracted = m.searchValue || (s.source ? bill[s.source] : null);
         function refresh() { if (continueButton) continueButton.disabled = !current.value && !finished(bill); }   // confirmed: always move on
 
-        var body = panel(root, (m.mode == "found" ? s.short : "Match " + s.title) + " · Step " + (n + 1) + " of " + DocAiReview_Steps.length, trail(n));
+        var body = panel(root, (m.mode == "found" ? s.short : "Match " + s.title) + " · Step " + (n + 1) + " of " + stepCount(bill), trail(n, bill));
         // The value read from the B/L stands on its own, above the match result: larger and bold, selected whole with
         // one click (user-select: all) to copy. Styles: .docai-review-source in _ExtractWithAiModal.cshtml.
         var source = node("div", null, "docai-review-source clearfix");
@@ -643,11 +696,221 @@ function DocAiReview_Element(doc) {
             }
         }
 
-        billDetails(root, bills[index]);
-        footer(index, function (right) {
+        billDetails(root, bills[index], null, index);
+        footer(function (right) {
             button(right, "Back", null, "btn btn-default btn-sm", function () { if (n == 0) details(index); else step(index, n - 1); });
-            continueButton = button(right, n < DocAiReview_Steps.length - 1 ? "Continue" : "Review", null, "btn btn-primary btn-sm m-l-xs", function () {
-                saveStep(index, n, function () { if (n < DocAiReview_Steps.length - 1) step(index, n + 1); else review(index); });
+            continueButton = button(right, "Continue", null, "btn btn-primary btn-sm m-l-xs", function () {
+                saveStep(index, n, function () { if (n < DocAiReview_Steps.length - 1) step(index, n + 1); else if (hasContainers(bill)) containers(index); else review(index); });
+            });
+        });
+        refresh();
+        showCarried();
+    }
+
+    // ---- container types (Step 5) ----------------------------------------------------------------------------------
+    // One step of the review service (ContainerTypes) with one lookup per different type read from the B/L, shown as
+    // one table row each and resolved like the other steps: found / closest matches / search all. All the types are
+    // saved together. A bill with no containers has no such step.
+    function hasContainers(b) { return !!(b && b.containerLookups && b.containerLookups.length); }
+    function stepCount(b) { return DocAiReview_Steps.length + (hasContainers(b) ? 1 : 0); }
+    // "40' HC", "40HC" and "40 hc" compare equal: letters and digits only, upper case.
+    function plainType(t) { return String(t == null ? "" : t).toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+    function containersText(count) { return count + (count == 1 ? " container" : " containers"); }
+    // The service's lookups as rows: the B/L text and the containers it was read from (ItemIndexes: positions in the bill).
+    function containerGroups(b) {
+        return ((b && b.containerLookups) || []).map(function (l) {
+            var indexes = (l.Source || {}).ItemIndexes || [];
+            return { key: l.LookupKey, text: plain(l.SearchValue), indexes: indexes, count: indexes.length,
+                numbers: indexes.map(function (i) { return plain(((b.containers || [])[i] || {}).containerNumber); }).filter(function (x) { return x; }) };
+        });
+    }
+    // The step's answer: per LookupKey the match, or up to 3 closest matches (Candidates).
+    function applyContainers(bill, resolution) {
+        bill.containerMatching = {};
+        (resolution.Lookups || []).forEach(function (l) {
+            bill.containerMatching[l.LookupKey] = { match: l.Match, candidates: l.Candidates || [], method: l.ResolutionMethod };
+        });
+    }
+    function containerMatch(b, g) { return (b.containerMatching || {})[g.key] || { match: null, candidates: [] }; }
+    function containerChoice(index, g) {
+        var all = state.containerChoices[index] = state.containerChoices[index] || {}, b = bills[index], m = containerMatch(b, g), c = all[g.key];
+        if (!c && !b.containerMatching) return { value: null, how: "search" };   // not matched yet: nothing is kept
+        if (m.match) c = { value: m.match, how: "found", found: true };   // a found type has no other choice
+        else if (!c) c = { value: null, how: m.candidates.length ? "suggested" : "search" };
+        else if (b.containerMatching && c.how != "search") {   // a saved choice, matched again: is it still one of the closest?
+            c.found = false;
+            if (c.value || !m.candidates.length)
+                c.how = m.candidates.some(function (t) { return c.value && t.Id == c.value.Id; }) ? "suggested" : "search";
+        }
+        return all[g.key] = c;
+    }
+    // The types saved for the bill (ResolvedReferences, by LookupKey).
+    function restoreContainers(index, refs) {
+        var all = state.containerChoices[index] = {};
+        containerGroups(bills[index]).forEach(function (g) {
+            var saved = savedReference(refs, { lookupKey: g.key });
+            if (saved) all[g.key] = { value: saved.option, how: saved.how, found: saved.how == "found", method: saved.method };
+        });
+        bills[index].savedContainers = JSON.stringify(containerSelections(index));
+    }
+    // The step is saved whole: one selection per type, with the method that agrees with the service's match (as saveStep).
+    function containerSelections(index) {
+        return containerGroups(bills[index]).map(function (g) {
+            var c = containerChoice(index, g);
+            return { LookupKey: g.key, Id: c.value ? c.value.Id : null,
+                ResolutionMethod: c.how == "found" ? containerMatch(bills[index], g).method || c.method : c.how == "suggested" ? "SuggestedSelection" : "ManualSelection" };
+        });
+    }
+    function saveContainers(index, done) {
+        var bill = bills[index], selections = containerSelections(index), text = JSON.stringify(selections);
+        if (finished(bill) || text == bill.savedContainers) { done(); return; }   // read-only, or unchanged
+        request("SubmitReferenceStep", { BillReviewId: bill.id, ExpectedVersion: bill.version, StepKey: DocAiReview_ContainerStep,
+            Selections: selections }, function (r) {
+            var p = r.Progress || {};
+            if (p.Version) bill.version = p.Version;
+            if (p.ReviewStatus) bill.status = p.ReviewStatus;
+            bill.savedContainers = text;
+            done();
+        }, false, function (e) {
+            // As in saveStep: match again and keep the server's message. A type that is no longer available (named by
+            // its place in Selections) loses its choice.
+            if (!staleReference(e)) return;
+            forgetContainers(index, (e.ValidationErrors || []).map(function (v) {
+                var at = /^Selections\[(\d+)\]/.exec(v.FieldPath || "");
+                return at && selections[at[1]] ? selections[at[1]].LookupKey : null;
+            }).filter(function (key) { return key; }));
+            carried = e; containers(index);
+        });
+    }
+    // "Search all types" (select2): the service's container types, page by page. A late answer for a screen that was left is ignored.
+    function searchContainerTypes(index, params, success, failure) {
+        var view = screen;
+        return jQuery.ajax({ url: strServerURL + "/api/DocumentReview/SearchContainerTypes", type: "POST",
+            contentType: "application/json; charset=utf-8", dataType: "json", timeout: 30000,
+            data: JSON.stringify({ BillReviewId: bills[index].id, SearchText: params.term || "", Page: params.page || 1, PageSize: 20 }),
+            success: function (r) {
+                if (!valid() || view != screen) return;
+                if (r.Error) { error(r.Error); failure(); return; }
+                var d = r.Data || {};
+                success({ results: (d.ContainerTypes || []).map(function (t) { return { id: t.Id, text: name(t) }; }), pagination: { more: !!d.HasMore } });
+            }, error: function (xhr, textStatus) {
+                if (!valid() || view != screen) return;
+                // select2 aborts the running search when the text changes: not an error.
+                if (textStatus != "abort") error((xhr.responseJSON || {}).Error || {});
+                failure();
+            } });
+    }
+    // One table row per type: the B/L text, its containers, then the exact match, or the choice (styles:
+    // .docai-review-type-* in _ExtractWithAiModal.cshtml): the closest matches as one group, a divider, then
+    // "Search all types" with its list (shown once chosen). How each type was chosen shows on Review.
+    function containerRow(tbody, index, g, k, current, readOnly, refresh) {
+        var r = node("tr"), cell = node("td");
+        r.appendChild(node("td", g.text || "Not read", g.text ? "docai-review-source-value" : "text-muted"));
+        // The count, then which containers: the first 2 numbers, the rest as "+N more" (all of them in its tooltip).
+        var count = node("td", null, "text-muted");
+        count.appendChild(node("div", containersText(g.count)));
+        if (g.numbers.length) {
+            var numbers = node("div", g.numbers.slice(0, 2).join(", "), "text-sm docai-review-type-numbers");
+            if (g.numbers.length > 2) {
+                var more = node("span", " +" + (g.numbers.length - 2) + " more", "docai-review-type-more");
+                more.title = g.numbers.slice(2).join(", ");
+                numbers.appendChild(more);
+            }
+            count.appendChild(numbers);
+        }
+        r.appendChild(count);
+        if (current.found || readOnly) cell.appendChild(node("span", name(current.value), "font-bold"));
+        else {
+            var candidates = containerMatch(bills[index], g).candidates, choice = node("div", null, "docai-review-type-choice"), searchRadio = null;
+            // "Search all types" works like Search all on Shipper and the ports: a select2 box (type at least 2
+            // characters), over the active container types.
+            var searchBox = node("span", null, "docai-review-type-search");
+            var select = node("select", null, "form-control input-sm");
+            select.id = "slDocAiReview-containerType-" + k;
+            select.setAttribute("aria-label", "Search all container types for " + (g.text || "containers with no type read"));
+            var empty = node("option", "Select a container type"); empty.value = ""; select.appendChild(empty);
+            if (current.how == "search" && current.value) {
+                var picked = node("option", name(current.value)); picked.value = current.value.Id; picked.selected = true; select.appendChild(picked);
+            }
+            searchBox.appendChild(select);
+            var jq = (window.$ && $.fn && $.fn.select2) ? $ : (jQuery.fn.select2 ? jQuery : null);
+            // The box shows once "Search all types" is chosen; picking a suggestion clears and hides it.
+            (jq || jQuery)(select).on("change", function () {
+                if (!valid() || busy) return;
+                var o = select.options[select.selectedIndex];
+                current.value = select.value ? { Id: Number(select.value), Name: o.textContent } : null; current.how = "search";
+                if (searchRadio) searchRadio.checked = true;
+                refresh();
+            });
+            function clearSearch() { select.value = ""; if (jq) jq(select).trigger("change.select2"); }
+            function showSearch(on) {
+                searchBox.style.display = on ? "" : "none";
+                if (on) { if (jq) jq(select).select2("open"); else select.focus(); }
+            }
+            if (jq) {
+                jq(select).css({ width: "260px" }).select2({ dropdownParent: jq("#DocAiExtractModal"), minimumInputLength: 2, placeholder: "Select a container type",
+                    ajax: { delay: 300, transport: function (params, success, failure) { return searchContainerTypes(index, params.data, success, failure); },
+                        processResults: function (r) { return r; } } });
+            }
+            function radio(t, text, group) {
+                var label = node("label", null, "radio-inline"), input = node("input");
+                input.type = "radio"; input.name = "rbDocAiReview-containerType-" + k; input.value = t == null ? "" : t.Id;
+                input.checked = t == null ? current.how == "search" : current.how == "suggested" && !!current.value && current.value.Id == t.Id;
+                input.onchange = function () {
+                    if (!valid() || busy) return;
+                    if (t == null) { current.how = "search"; current.value = null; clearSearch(); showSearch(true); }
+                    else { current.value = t; current.how = "suggested"; clearSearch(); showSearch(false); }
+                    refresh();
+                };
+                label.appendChild(input); label.appendChild(document.createTextNode(" " + text));
+                group.appendChild(label);
+                return input;
+            }
+            if (candidates.length) {
+                var suggested = node("div", null, "docai-review-type-group");
+                suggested.setAttribute("role", "group"); suggested.setAttribute("aria-label", "Suggested matches");
+                candidates.forEach(function (t) { radio(t, name(t), suggested); });
+                choice.appendChild(suggested);
+                choice.appendChild(node("span", null, "docai-review-type-divider"));
+                var search = node("div", null, "docai-review-type-group");
+                searchRadio = radio(null, "Search all types", search);
+                if (current.how != "search") searchBox.style.display = "none";   // shown once "Search all types" is chosen
+                search.appendChild(searchBox);
+                choice.appendChild(search);
+            } else choice.appendChild(searchBox);
+            cell.appendChild(choice);
+        }
+        r.appendChild(cell);
+        tbody.appendChild(r);
+    }
+    function containers(index) {
+        var b = bills[index], n = DocAiReview_Steps.length, readOnly = finished(b), continueButton = null;
+        if (!readOnly && !b.containerMatching) {   // match on the server first, then show
+            request("ResolveReferences", { BillReviewId: b.id, ExpectedVersion: b.version, StepKey: DocAiReview_ContainerStep }, function (r) {
+                b.version = r.Version; applyContainers(b, r); containers(index);
+            });
+            return;
+        }
+        clear(); top(); dialogFooter(false); uploadArea(false);
+        var groups = containerGroups(b), choices = groups.map(function (g) { return containerChoice(index, g); });
+        var allFound = choices.every(function (c) { return c.found; });
+        function refresh() { if (continueButton) continueButton.disabled = !readOnly && choices.some(function (c) { return !c.value; }); }
+
+        var title = groups.length > 1 ? "Container Types" : "Container Type";
+        var body = panel(root, (allFound || readOnly ? title : "Match " + title) + " \u00b7 Step " + (n + 1) + " of " + stepCount(b), trail(n, b));
+        if (!allFound && !readOnly) body.appendChild(node("p", "Types matched exactly are filled in. For the others, choose a suggested match or search all types.", "text-muted"));
+        var table = node("table", null, "table text-sm m-b-none docai-review-types"), head = node("thead"), tr = node("tr");
+        ["Read from B/L", "Containers", "Container type"].forEach(function (h) { var th = node("th", h); th.setAttribute("scope", "col"); tr.appendChild(th); });
+        head.appendChild(tr); table.appendChild(head);
+        var tbody = node("tbody"); table.appendChild(tbody);
+        groups.forEach(function (g, k) { containerRow(tbody, index, g, k, choices[k], readOnly, refresh); });
+        body.appendChild(table);
+
+        billDetails(root, b, null, index);
+        footer(function (right) {
+            button(right, "Back", null, "btn btn-default btn-sm", function () { step(index, DocAiReview_Steps.length - 1); });
+            continueButton = button(right, "Continue", null, "btn btn-primary btn-sm m-l-xs", function () {
+                saveContainers(index, function () { review(index); });
             });
         });
         refresh();
@@ -659,7 +922,7 @@ function DocAiReview_Element(doc) {
         clear(); top(); dialogFooter(false); uploadArea(false);
         var b = bills[index];
         var confirmed = finished(b);   // Phase 2 done (Confirmed or Completed): read-only
-        var body = panel(root, "Review · BL " + b.blNumber, trail(DocAiReview_Steps.length));
+        var body = panel(root, "Review · BL " + b.blNumber, trail(stepCount(b), b));
         var table = node("table", null, "table text-sm m-b-none"), head = node("thead"), tr = node("tr");
         ["", "From the B/L", "Selected", "How"].forEach(function (h) { tr.appendChild(node("th", h)); });
         head.appendChild(tr); table.appendChild(head);
@@ -672,28 +935,51 @@ function DocAiReview_Element(doc) {
             var how = node("td"); if (c.value) how.appendChild(node("span", howText(c.how), c.how == "found" ? "label label-success" : c.how == "suggested" ? "label label-info" : "label label-warning"));
             r.appendChild(how); tbody.appendChild(r);
         });
+        // One row per container type read from the B/L (Step 5).
+        containerGroups(b).forEach(function (g, i, all) {
+            var c = containerChoice(index, g), r = node("tr");
+            r.appendChild(node("td", "Container type" + (all.length > 1 ? " " + (i + 1) : ""), "font-bold"));
+            r.appendChild(node("td", (g.text || "\u2014") + " \u00b7 " + containersText(g.count)));
+            r.appendChild(node("td", name(c.value)));
+            var how = node("td"); if (c.value) how.appendChild(node("span", howText(c.how), c.how == "found" ? "label label-success" : c.how == "suggested" ? "label label-info" : "label label-warning"));
+            r.appendChild(how); tbody.appendChild(r);
+        });
         body.appendChild(table);
 
         // Review shows only the matches; the bill's details are on the next step (Phase 3).
-        footer(index, function (right) {
-            button(right, "Back", null, "btn btn-default btn-sm", function () { step(index, DocAiReview_Steps.length - 1); });   // the previous step (read-only once confirmed)
+        footer(function (right) {
+            button(right, "Back", null, "btn btn-default btn-sm", function () { if (hasContainers(b)) containers(index); else step(index, DocAiReview_Steps.length - 1); });   // the previous step (read-only once confirmed)
             // Already confirmed (reached with Back from Phase 3): the way forward is Phase 3 again, not Confirm.
             if (confirmed) { button(right, "Continue", null, "btn btn-primary btn-sm m-l-xs", function () { create(index); }); return; }
-            var confirmButton = button(right, "Confirm", "fa-check", "btn btn-primary btn-sm m-l-xs", function () {
-                // The choices were saved step by step (SubmitReferenceStep); Confirm completes them on the server.
-                request("ConfirmReferences", { BillReviewId: b.id, ExpectedVersion: b.version, RememberAlias: true },
+            // The choices were saved step by step (SubmitReferenceStep); Confirm completes them on the server, which also
+            // remembers the B/L's wording for the records chosen (remember), to match it next time.
+            function confirm(remember) {
+                jQuery(root).children(".alert").remove();   // an earlier attempt's message
+                request("ConfirmReferences", { BillReviewId: b.id, ExpectedVersion: b.version, RememberAlias: remember },
                     function (r) {   // end of Phase 2: on to Phase 3
                         b.version = r.Version || b.version; b.status = r.ReviewStatus || "ReferencesConfirmed";
                         create(index);
                     }, false, function (e) {
                         // Refused because a step is missing or its saved choice is no longer valid: forget those
                         // choices and open the first such step, matched again, with the server's message on it.
-                        var steps = affectedSteps(e);
-                        if (!steps.length) return;   // other refusals stay on Review with the message
+                        var steps = affectedSteps(e), types = affectedContainers(index, e);
                         steps.forEach(function (s) { forget(index, s); });
-                        carried = e; step(index, DocAiReview_Steps.indexOf(steps[0]));
+                        if (types.length) forgetContainers(index, types);
+                        if (steps.length) { carried = e; step(index, DocAiReview_Steps.indexOf(steps[0])); }
+                        else if (types.length) { carried = e; containers(index); }
+                        else { if (aliasConflict(e)) offerConfirm(); top(); }   // other refusals stay on Review with the message
                     });
-            });
+            }
+            // The wording is already linked to another record: say so plainly and let the user confirm without it.
+            function offerConfirm() {
+                jQuery(root).children(".alert").remove();
+                var alert = node("div", null, "alert alert-warning");
+                alert.appendChild(node("div", "Some wording on this B/L is already linked to a different record, or that link was turned off.", "font-bold"));
+                alert.appendChild(node("div", "You can still confirm the bill with the records you selected. Its wording won't be remembered for next time."));
+                button(alert, "Confirm without remembering", null, "btn btn-default btn-sm m-t-sm", function () { confirm(false); });
+                root.insertBefore(alert, root.firstChild);
+            }
+            button(right, "Confirm", "fa-check", "btn btn-primary btn-sm m-l-xs", function () { confirm(true); });
         });
         showCarried();
     }
@@ -712,9 +998,14 @@ function DocAiReview_Element(doc) {
             var c = state.choices[index + "." + s.key];
             if (c && c.value) resolved[s.source] = name(c.value);
         });
+        resolved.containerTypes = [];   // by the container's position in the bill
+        containerGroups(b).forEach(function (g) {
+            var c = containerChoice(index, g);
+            if (c.value) g.indexes.forEach(function (i) { resolved.containerTypes[i] = name(c.value); });
+        });
         billDetails(root, b, resolved);
         if (b.status == DocAiReview_CompletedStatus) completed(b);   // reopened after Complete: done, nothing left to do here
-        footer(index, function (right) {
+        footer(function (right) {
             button(right, "Back", null, "btn btn-default btn-sm", function () { review(index); });
             if (b.status == DocAiReview_CompletedStatus) return;
             var complete = button(right, "Complete", "fa-check", "btn btn-primary btn-sm m-l-xs", function () {

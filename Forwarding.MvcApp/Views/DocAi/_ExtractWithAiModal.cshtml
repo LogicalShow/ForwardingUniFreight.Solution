@@ -76,6 +76,10 @@
         #DocAiExtractModal .docai-review-value { overflow-wrap:anywhere; }
         #DocAiExtractModal .docai-review-low { cursor:help; }
         #DocAiExtractModal .docai-review-ids { margin:0; }
+        /* Matching steps: the Bill of Lading Details strip opens and closes the cards below it. */
+        #DocAiExtractModal .docai-review-fold { cursor:pointer; }
+        #DocAiExtractModal .docai-review-fold:hover { background:#fafafa; }
+        #DocAiExtractModal .docai-review-fold-toggle { padding:0; border:0; background:none; color:inherit; font:inherit; }
         #DocAiExtractModal .docai-review-ids > div { width:auto; padding:0; }
         #DocAiExtractModal .docai-review-ids > div + div { margin-left:16px; }
         #DocAiExtractModal .docai-review-footer { border-top:1px solid #eee; padding-top:10px; }
@@ -93,12 +97,33 @@
         #DocAiExtractModal .docai-file-icon { width:44px; font-size:34px; color:#d9534f; }
         #DocAiExtractModal .docai-file-name { overflow-wrap:anywhere; }
         #DocAiExtractModal .docai-file-actions { text-align:right; white-space:nowrap; }
-        #DocAiExtractModal .docai-review-pager { float:left; margin-left:12px; }
-        #DocAiExtractModal .docai-review-pager .pagination { margin:0; }
         #DocAiExtractModal .docai-review-search { max-width:500px; }
         /* Matching steps: the value read from the B/L, set apart from the match result (theme panel colours, primary accent). */
         #DocAiExtractModal .docai-review-source { margin-bottom:14px; padding:6px 12px; line-height:22px; background:#f5f5f5; border:1px solid #e8e8e8; border-radius:2px; }
         #DocAiExtractModal .docai-review-source-value { font-size:13px; font-weight:bold; color:#333; overflow-wrap:anywhere; cursor:text; -webkit-user-select:all; -ms-user-select:all; user-select:all; }
+        /* Step 5, container types: one row per type read from the B/L, every column centered; the B/L text and container
+           count kept narrow. In the choice cell the suggested matches and "Search all types" with its list are two
+           groups split by a light divider. */
+        #DocAiExtractModal .docai-review-types th, #DocAiExtractModal .docai-review-types td { text-align:center; vertical-align:middle; }
+        #DocAiExtractModal .docai-review-types td { padding-top:10px; padding-bottom:10px; }
+        #DocAiExtractModal .docai-review-types th:first-child { width:18%; }
+        #DocAiExtractModal .docai-review-types th:nth-child(2) { width:22%; }
+        #DocAiExtractModal .docai-review-type-choice { display:flex; align-items:center; justify-content:center; white-space:nowrap; }
+        #DocAiExtractModal .docai-review-type-group { display:flex; align-items:center; }
+        #DocAiExtractModal .docai-review-type-choice .radio-inline { margin:0 16px 0 0; padding-top:0; }
+        #DocAiExtractModal .docai-review-type-choice .radio-inline:last-child { margin-right:0; }
+        #DocAiExtractModal .docai-review-type-divider { width:1px; height:24px; margin:0 16px; background:#ddd; }
+        #DocAiExtractModal .docai-review-type-group .radio-inline + .docai-review-type-search { margin-left:10px; }
+        #DocAiExtractModal .docai-review-type-search select { width:260px; }
+        #DocAiExtractModal .docai-review-type-search .select2-container { text-align:left; }
+        #DocAiExtractModal .docai-review-type-numbers { margin-top:2px; white-space:nowrap; }
+        #DocAiExtractModal .docai-review-type-more { white-space:nowrap; cursor:help; border-bottom:1px dotted; }
+        /* Step trail in the panel heading: done = check + dark grey, current = bold primary blue, next = light grey; chevrons between steps. */
+        #DocAiExtractModal .docai-review-trail-step { white-space:nowrap; color:#979797; }
+        #DocAiExtractModal .docai-review-trail-step.is-done { color:#6f6f6f; }
+        #DocAiExtractModal .docai-review-trail-step.is-done .fa-check { margin-right:4px; color:#3c763d; font-size:11px; }
+        #DocAiExtractModal .docai-review-trail-step.is-current { color:#428bca; }
+        #DocAiExtractModal .docai-review-trail-sep { margin:0 8px; color:#d0d0d0; }
         /* Readability (WCAG AA 4.5:1). Muted text in this dialog: #6f6f6f is 5.0:1 on white and 4.6:1 on #f5f5f5
            (the theme's #979797 is 2.9:1 / 2.7:1). The found box uses Bootstrap's darker info blue #31708f (4.5:1 on
            #d9edf7; the theme's #3a87ad is 3.3:1) at the body size (the theme's .alert is 85%), with the matched record

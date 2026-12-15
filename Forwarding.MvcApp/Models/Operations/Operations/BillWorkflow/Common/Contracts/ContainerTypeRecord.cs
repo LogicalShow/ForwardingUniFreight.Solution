@@ -9,6 +9,7 @@ namespace BillWorkflow.Common.Contracts
         public string Name { get; set; }
         public string LocalName { get; set; }
         public string ISOCode { get; set; }
+        internal string Notes { get; set; }
         internal string MatchedAlias { get; set; }
     }
 

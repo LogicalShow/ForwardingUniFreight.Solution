@@ -102,8 +102,8 @@ namespace BillWorkflow.Common.Services
 
         private static ReferenceCandidate CreateCandidate(string value, ContainerTypeRecord type)
         {
-            var fields = new[] { type.Code, type.Name, type.LocalName, type.ISOCode };
-            var names = new[] { "Code", "Name", "LocalName", "ISOCode" };
+            var fields = new[] { type.Code, type.Name, type.LocalName, type.ISOCode, type.Notes };
+            var names = new[] { "Code", "Name", "LocalName", "ISOCode", "Notes" };
             var score = 0m;
             var matchedField = "Code";
             for (var index = 0; index < fields.Length; index++)

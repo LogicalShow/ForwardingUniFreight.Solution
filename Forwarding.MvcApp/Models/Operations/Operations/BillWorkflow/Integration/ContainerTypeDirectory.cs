@@ -45,7 +45,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
  SELECT ContainerTypeID FROM dbo.ContainerTypeAliases
  WHERE IsActive = 1 AND AliasHash = @AliasHash AND NormalizedAlias = @NormalizedAlias
 )
-SELECT TOP (4) t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, a.Alias AS MatchedAlias
+SELECT TOP (4) t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, t.Notes, a.Alias AS MatchedAlias
 FROM MatchingTypes m JOIN dbo.ContainerTypes t ON t.ID = m.ID
 OUTER APPLY (SELECT TOP (1) ca.Alias FROM dbo.ContainerTypeAliases ca
  WHERE ca.ContainerTypeID = t.ID AND ca.IsActive = 1 AND ca.AliasHash = @AliasHash
@@ -79,7 +79,7 @@ WHERE " + eligibility + " ORDER BY t.ID;";
                         wordScores.Add("CASE WHEN " + AddSearchCondition(command, "@Word" + index, words[index]) + " THEN 1 ELSE 0 END");
                     for (var index = 0; index < fragments.Count; index++)
                         conditions.Add(AddSearchCondition(command, "@Fragment" + index, fragments[index]));
-                    command.CommandText = "SELECT TOP (@Limit) t.ID, t.Code, t.Name, t.LocalName, t.ISOCode FROM dbo.ContainerTypes t WHERE " +
+                    command.CommandText = "SELECT TOP (@Limit) t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, t.Notes FROM dbo.ContainerTypes t WHERE " +
                         eligibility + " AND (" + string.Join(" OR ", conditions) + ") ORDER BY (" +
                         string.Join(" + ", wordScores) + ") DESC, (" +
                         string.Join(" + ", conditions.Select(condition => "CASE WHEN " + condition + " THEN 1 ELSE 0 END")) + ") DESC, t.ID;";
@@ -103,9 +103,9 @@ WHERE " + eligibility + " ORDER BY t.ID;";
                 using (var command = connection.CreateCommand())
                 {
                     command.CommandText = @"
-SELECT ID, Code, Name, LocalName, ISOCode FROM
+SELECT ID, Code, Name, LocalName, ISOCode, Notes FROM
 (
- SELECT t.ID, t.Code, t.Name, t.LocalName, t.ISOCode,
+ SELECT t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, t.Notes,
         ROW_NUMBER() OVER (ORDER BY t.Code, t.ID) AS RowNumber
  FROM dbo.ContainerTypes t WHERE " + eligibility + " AND " + AddSearchCondition(command, "@Text", searchText.Trim()) + @"
 ) AS Matches WHERE RowNumber > @Skip AND RowNumber <= @LastRow ORDER BY RowNumber;";
@@ -139,7 +139,7 @@ SELECT ID, Code, Name, LocalName, ISOCode FROM
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
-                command.CommandText = "SELECT t.ID, t.Code, t.Name, t.LocalName, t.ISOCode FROM dbo.ContainerTypes t WHERE " +
+                command.CommandText = "SELECT t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, t.Notes FROM dbo.ContainerTypes t WHERE " +
                     eligibility + " AND t.ID = @ContainerTypeID;";
                 command.Parameters.Add("@ContainerTypeID", SqlDbType.Int).Value = containerTypeId;
                 return ReadContainerTypes(command).SingleOrDefault();
@@ -176,7 +176,8 @@ WHERE o.ID = @MasterID AND u.ID = @UserID AND ISNULL(u.IsInactive, 0) = 0;";
             return "(t.Code COLLATE Latin1_General_100_CI_AS LIKE " + parameter + " ESCAPE N'~' OR " +
                 "t.Name COLLATE Latin1_General_100_CI_AS LIKE " + parameter + " ESCAPE N'~' OR " +
                 "t.LocalName COLLATE Latin1_General_100_CI_AS LIKE " + parameter + " ESCAPE N'~' OR " +
-                "t.ISOCode COLLATE Latin1_General_100_CI_AS LIKE " + parameter + " ESCAPE N'~')";
+                "t.ISOCode COLLATE Latin1_General_100_CI_AS LIKE " + parameter + " ESCAPE N'~' OR " +
+                "t.Notes COLLATE Latin1_General_100_CI_AS LIKE " + parameter + " ESCAPE N'~')";
         }
 
         private static string EscapeSearchText(string value)
@@ -194,6 +195,7 @@ WHERE o.ID = @MasterID AND u.ID = @UserID AND ISNULL(u.IsInactive, 0) = 0;";
                         Id = Convert.ToInt32(reader["ID"], CultureInfo.InvariantCulture),
                         Code = reader["Code"] as string, Name = reader["Name"] as string,
                         LocalName = reader["LocalName"] as string, ISOCode = reader["ISOCode"] as string,
+                        Notes = reader["Notes"] as string,
                         MatchedAlias = readAlias ? reader["MatchedAlias"] as string : null
                     });
             return result;

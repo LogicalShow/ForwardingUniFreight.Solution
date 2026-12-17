@@ -158,14 +158,15 @@ function DocAiReview_Element(doc) {
         mark.setAttribute("aria-label", mark.title);   // icon only: the text is in the hover / screen-reader label
         return mark;
     }
-    // original (Phase 3 only): the value read from the B/L when text is the resolved record. When the two differ the
-    // field is marked Passed and its label and value are highlighted together; the read confidence no longer applies to it.
+    // original (Phase 3 only): the value read from the B/L when text is the resolved record. The field is marked Passed,
+    // whether or not the two are the same, and the read confidence no longer applies to it. When they differ its label
+    // and value are also highlighted together.
     function value(parent, label, text, className, info, original) {
-        var changed = original !== undefined && plain(original).toUpperCase() != plain(text).toUpperCase();
-        var box = node("div", null, className || "col-sm-6"), mark = changed ? null : lowMark(info);
+        var passed = original !== undefined, changed = passed && plain(original).toUpperCase() != plain(text).toUpperCase();
+        var box = node("div", null, className || "col-sm-6"), mark = passed ? null : lowMark(info);
         var field = changed ? node("div", null, "docai-review-changed") : box;
         var caption = node("div", label, "text-muted text-sm docai-review-label"); if (mark) caption.appendChild(mark);
-        if (changed) caption.appendChild(node("span", "Passed", "badge docai-review-passed"));
+        if (passed) caption.appendChild(node("span", "Passed", "badge docai-review-passed"));
         field.appendChild(caption);
         field.appendChild(node("p", plain(text) == "" ? "—" : text, "font-bold docai-review-value"));
         if (changed) box.appendChild(field);
@@ -296,7 +297,7 @@ function DocAiReview_Element(doc) {
     // from step to step for the same bill (state.foldedBill). Returns the element that holds the cards.
     // Styles: .docai-review-fold in _ExtractWithAiModal.cshtml.
     function foldable(parent, strip, title, index) {
-        var content = node("div"), toggle = node("button", null, "docai-review-fold-toggle"), hint = node("span", null, "docai-review-fold-hint");
+        var content = node("div"), toggle = node("button", null, "docai-review-fold-toggle"), hint = node("span", null, "btn btn-default btn-sm docai-review-fold-hint");
         content.id = "divDocAiReview-billDetails";
         toggle.type = "button"; toggle.setAttribute("aria-controls", content.id);
         hint.setAttribute("aria-hidden", "true");   // the button's aria-expanded says it to screen readers
@@ -325,7 +326,7 @@ function DocAiReview_Element(doc) {
         var info = b.fieldInfo || {};   // per field: { confidence, page }
         resolved = resolved || {};
         function shown(key) { return resolved[key] != null ? resolved[key] : b[key]; }
-        function original(key) { return resolved[key] != null ? b[key] : undefined; }
+        function original(key) { return resolved[key] != null ? plain(b[key]) : undefined; }
         var strip = node("section", null, "panel panel-default docai-review-bar"), body = node("div", null, "panel-body clearfix");
         var title = node("h4");
         title.appendChild(node("i", null, "fa fa-file-text-o")); title.appendChild(document.createTextNode(" Bill of Lading Details"));
@@ -370,23 +371,22 @@ function DocAiReview_Element(doc) {
         ["#", "Container number", "Seal number", "Type", "Packages", "Gross weight (kgs)", "Measurement"].forEach(function (h) { var th = node("th", h); th.setAttribute("scope", "col"); tr.appendChild(th); });
         head.appendChild(tr); table.appendChild(head);
         var body2 = node("tbody"); table.appendChild(body2);
-        var typesChanged = false;
+        var typesPassed = false;
         containers.forEach(function (c, i) {
             var r = node("tr"); r.appendChild(node("td", i + 1));
             ["containerNumber", "sealNumber", "containerType", "packages", "grossWeightKg", "measurementCbm"].forEach(function (key) {
-                // Phase 3: the container type chosen in Step 5. When one differs from the B/L text, Passed shows once, beside the count.
+                // Phase 3: the container type chosen in Step 5. Passed shows once, beside the count.
                 var text = c[key], chosen = key == "containerType" && resolved.containerTypes ? resolved.containerTypes[i] : null;
-                var changed = chosen != null && plainType(chosen) != plainType(c[key]);
                 if (chosen != null) text = chosen;
-                var mark = changed ? null : lowMark((c.fieldInfo || {})[key]);
+                var mark = chosen != null ? null : lowMark((c.fieldInfo || {})[key]);
                 var td = node("td", text == null ? "\u2014" : text, key == "containerNumber" ? "font-bold" : null);
-                if (changed) typesChanged = true;
+                if (chosen != null) typesPassed = true;
                 if (mark) td.appendChild(mark);
                 r.appendChild(td);
             });
             body2.appendChild(r);
         });
-        if (typesChanged) count.parentNode.appendChild(node("span", "Passed", "badge docai-review-passed"));
+        if (typesPassed) count.parentNode.appendChild(node("span", "Passed", "badge docai-review-passed"));
         wrap.appendChild(table); cBody.appendChild(wrap);
     }
 
@@ -734,8 +734,6 @@ function DocAiReview_Element(doc) {
     // saved together. A bill with no containers has no such step.
     function hasContainers(b) { return !!(b && b.containerLookups && b.containerLookups.length); }
     function stepCount(b) { return DocAiReview_Steps.length + (hasContainers(b) ? 1 : 0); }
-    // "40' HC", "40HC" and "40 hc" compare equal: letters and digits only, upper case.
-    function plainType(t) { return String(t == null ? "" : t).toUpperCase().replace(/[^A-Z0-9]/g, ""); }
     function containersText(count) { return count + (count == 1 ? " container" : " containers"); }
     // The service's lookups as rows: the B/L text and the containers it was read from (ItemIndexes: positions in the bill).
     function containerGroups(b) {
@@ -1020,7 +1018,7 @@ function DocAiReview_Element(doc) {
         clear(); top(); dialogFooter(false); uploadArea(false);
         var b = bills[index];
         // The bill of lading's details after resolving: the shipper, consignee and ports show the records chosen in
-        // the steps (a field that differs from the B/L is marked Passed and highlighted).
+        // the steps (marked Passed; highlighted too when it differs from the B/L).
         var resolved = {};
         DocAiReview_Steps.forEach(function (s) {
             var c = state.choices[index + "." + s.key];

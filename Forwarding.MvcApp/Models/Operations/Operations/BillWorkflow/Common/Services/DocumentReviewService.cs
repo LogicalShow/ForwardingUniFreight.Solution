@@ -13,9 +13,9 @@ namespace BillWorkflow.Common.Services
     {
         public const int MaximumBillPageSize = 10;
         private readonly int userId;
-        private readonly string blType;
-        private readonly string manifestType;
-        private readonly IBillContextProvider contexts;
+        private readonly string billOfLadingResultType;
+        private readonly string manifestResultType;
+        private readonly IBillContextProvider contextProvider;
         private readonly IBillLookupPolicy lookupPolicy;
         private readonly IBillWorkflowStore reviewStore;
         private readonly ICustomerDirectory customers;
@@ -25,9 +25,9 @@ namespace BillWorkflow.Common.Services
 
         public DocumentReviewService(
             int userId,
-            string blType,
-            string manifestType,
-            IBillContextProvider contexts,
+            string billOfLadingResultType,
+            string manifestResultType,
+            IBillContextProvider contextProvider,
             IBillLookupPolicy lookupPolicy,
             IBillWorkflowStore reviewStore,
             ICustomerDirectory customers,
@@ -35,13 +35,14 @@ namespace BillWorkflow.Common.Services
             IContainerTypeDirectory containerTypes,
             IEnumerable<IReferenceHandler> handlers)
         {
-            if (string.IsNullOrWhiteSpace(blType) || string.IsNullOrWhiteSpace(manifestType) || contexts == null || lookupPolicy == null || reviewStore == null ||
+            if (string.IsNullOrWhiteSpace(billOfLadingResultType) || string.IsNullOrWhiteSpace(manifestResultType) ||
+                contextProvider == null || lookupPolicy == null || reviewStore == null ||
                 customers == null || ports == null || containerTypes == null || handlers == null)
                 throw new ArgumentNullException(BillWorkflowMessages.ServiceDependenciesRequired);
             this.userId = userId;
-            this.blType = blType;
-            this.manifestType = manifestType;
-            this.contexts = contexts;
+            this.billOfLadingResultType = billOfLadingResultType;
+            this.manifestResultType = manifestResultType;
+            this.contextProvider = contextProvider;
             this.lookupPolicy = lookupPolicy;
             this.reviewStore = reviewStore;
             this.customers = customers;
@@ -63,13 +64,13 @@ namespace BillWorkflow.Common.Services
             if (extraction.ExtractionStatus != "Completed" || extraction.BillsStatus != "Ready")
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.ExtractionNotReady, BillWorkflowMessages.ExtractionNotReady);
-            if (extraction.ResultType != blType && extraction.ResultType != manifestType)
+            if (extraction.ResultType != billOfLadingResultType && extraction.ResultType != manifestResultType)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.UnsupportedDocumentType, BillWorkflowMessages.UnsupportedDocumentType);
             if (extraction.EntityName != "Operation" || !extraction.EntityID.HasValue || extraction.EntityID.Value <= 0)
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.MasterOperationRequired, BillWorkflowMessages.MasterOperationRequired);
-            var context = contexts.Load(extraction.EntityID.Value.ToString(CultureInfo.InvariantCulture), userId);
+            var context = contextProvider.Load(extraction.EntityID.Value.ToString(CultureInfo.InvariantCulture), userId);
             var bills = reviewStore.StartReview(extraction.ID, context, userId);
             return CreateSummary(extraction.ID, bills);
         }
@@ -77,10 +78,10 @@ namespace BillWorkflow.Common.Services
         public BillReviewDetails GetBillReview(Guid billReviewId)
         {
             BillContext context;
-            var state = LoadBillReview(billReviewId, out context);
-            var requirements = GetRequirements(state, context);
-            var validation = ValidateSavedReferences(state, context, requirements);
-            return CreateBillReviewDetails(state, requirements, validation);
+            var review = LoadBillReview(billReviewId, out context);
+            var requirements = GetRequirements(review, context);
+            var validation = ValidateSavedReferences(review, context, requirements);
+            return CreateBillReviewDetails(review, requirements, validation);
         }
 
         public BillReviewPage GetBillReviews(Guid documentReviewId, int page = 1, int pageSize = 1)
@@ -97,7 +98,7 @@ namespace BillWorkflow.Common.Services
                     BillWorkflowCodes.DocumentReviewNotFound, BillWorkflowMessages.DocumentReviewNotFound);
 
             var context = result.Items.Count > 0 && result.Items.All(item => item.ReviewStatus == BillReviewStatus.Completed)
-                ? contexts.Load(result.Context.ParentReference, userId) : ValidateCurrentContext(result.Context);
+                ? contextProvider.Load(result.Context.ParentReference, userId) : ValidateCurrentContext(result.Context);
             if (!result.ReviewStarted) ThrowReviewNotStarted();
             var items = new List<BillReviewDetails>();
             foreach (var bill in result.Items)
@@ -119,10 +120,10 @@ namespace BillWorkflow.Common.Services
                     BillWorkflowCodes.InvalidReferenceResolutionRequest, BillWorkflowMessages.ReferenceResolutionRequestRequired);
 
             BillContext context;
-            var data = LoadBillReview(billReviewId, out context);
-            ValidateBillReviewVersion(data.Version, expectedVersion);
-            RequireBillReadyForReferences(data);
-            var requirements = GetRequirements(data, context);
+            var review = LoadBillReview(billReviewId, out context);
+            ValidateBillReviewVersion(review.Version, expectedVersion);
+            RequireBillReadyForReferences(review);
+            var requirements = GetRequirements(review, context);
             var stepRequirements = GetStepRequirements(requirements, stepKey);
             var lookups = new List<BillReferenceResolution>();
             foreach (var requirement in stepRequirements)
@@ -134,8 +135,8 @@ namespace BillWorkflow.Common.Services
 
             return new BillReferenceStepResolution
             {
-                BillReviewId = data.BillReviewId,
-                Version = data.Version,
+                BillReviewId = review.BillReviewId,
+                Version = review.Version,
                 StepKey = stepKey,
                 Lookups = lookups.AsReadOnly()
             };
@@ -146,9 +147,9 @@ namespace BillWorkflow.Common.Services
         {
             ReferenceSearchRules.ValidateSearch(searchText, page, pageSize);
             BillContext context;
-            var billReview = LoadBillReview(billReviewId, out context);
-            RequireBillReadyForReferences(billReview);
-            var requirements = GetRequirements(billReview, context);
+            var review = LoadBillReview(billReviewId, out context);
+            RequireBillReadyForReferences(review);
+            var requirements = GetRequirements(review, context);
             var customerRequirement = GetCustomerRequirement(requirements, lookupKey);
             var result = customers.Search(searchText.Trim(), page, pageSize, customerRequirement.SourceParty,
                 context, userId);
@@ -181,8 +182,8 @@ namespace BillWorkflow.Common.Services
         public SubmitReferenceStepResult SubmitReferenceStep(Guid billReviewId, int expectedVersion, string stepKey,
             IReadOnlyList<BillReferenceSelection> selections)
         {
-            var saved = SaveReferenceStep(billReviewId, expectedVersion, stepKey, selections);
-            return ResolveNextReference(saved);
+            var progress = SaveReferenceStep(billReviewId, expectedVersion, stepKey, selections);
+            return ResolveNextReferenceStep(progress);
         }
 
         public BillReviewDetails ConfirmReferences(Guid billReviewId, int expectedVersion, bool rememberAlias = true)
@@ -191,25 +192,25 @@ namespace BillWorkflow.Common.Services
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.InvalidReferenceConfirmationRequest, BillWorkflowMessages.ConfirmationRequestRequired);
             BillContext context;
-            var data = LoadBillReview(billReviewId, out context);
-            ValidateBillReviewVersion(data.Version, expectedVersion);
-            RequireReadableBill(data);
-            RequireEditableReview(data);
-            RequireNoBlockingBillIssues(data);
-            var requirements = GetRequirements(data, context);
-            var validation = ValidateSavedReferences(data, context, requirements);
+            var review = LoadBillReview(billReviewId, out context);
+            ValidateBillReviewVersion(review.Version, expectedVersion);
+            RequireReadableBill(review);
+            RequireEditableReview(review);
+            RequireNoBlockingBillIssues(review);
+            var requirements = GetRequirements(review, context);
+            var validation = ValidateSavedReferences(review, context, requirements);
             var referenceIssues = new List<ValidationIssue>();
             foreach (var requirement in requirements)
                 referenceIssues.AddRange(GetReferenceSelectionIssues(requirement,
                     FindResolution(validation.ValidReferences, requirement) != null));
             var issues = GetConfirmationIssues(validation.Issues, referenceIssues);
-            var savedReferences = data.ReferenceResolutions ?? new List<ReferenceResolution>();
+            var savedReferences = review.ReferenceResolutions ?? new List<ReferenceResolution>();
             if (savedReferences.Count != validation.ValidReferences.Count &&
                 !issues.Any(issue => issue.Code == BillWorkflowCodes.SavedReferenceNotAvailable))
                 issues.Add(new ValidationIssue
                 {
                     Code = BillWorkflowCodes.SavedReferenceNotAvailable,
-                    FieldPath = "ResolvedReferences",
+                    FieldPath = ValidationIssue.ResolvedReferencePath(),
                     Message = BillWorkflowMessages.SavedReferencesChanged
                 });
             if (issues.Count > 0)
@@ -219,7 +220,7 @@ namespace BillWorkflow.Common.Services
             ValidateCurrentContext(context);
             var confirmation = new BillReferenceConfirmation
             {
-                BillReviewId = data.BillReviewId,
+                BillReviewId = review.BillReviewId,
                 RememberAlias = rememberAlias
             };
             var confirmed = reviewStore.ConfirmReferences(confirmation, expectedVersion, userId);
@@ -233,39 +234,39 @@ namespace BillWorkflow.Common.Services
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.InvalidConfirmedBillRequest, BillWorkflowMessages.ConfirmedBillRequestRequired);
             BillContext context;
-            var billReview = LoadBillReview(billReviewId, out context);
-            RequireReadableBill(billReview);
-            ValidateBillReviewVersion(billReview.Version, expectedVersion);
-            ValidateReferencesConfirmedState(billReview);
-            ValidateReferenceConfirmation(billReview, context);
+            var review = LoadBillReview(billReviewId, out context);
+            RequireReadableBill(review);
+            ValidateBillReviewVersion(review.Version, expectedVersion);
+            RequireReferencesConfirmed(review);
+            ValidateReferencesForWrite(review, context);
 
             // Eligibility checks can take time. Reload before handing the approved version to Phase 3.
-            billReview = LoadBillReview(billReviewId, out context);
-            ValidateBillReviewVersion(billReview.Version, expectedVersion);
-            ValidateReferencesConfirmedState(billReview);
-            var requirements = GetRequirements(billReview, context);
+            review = LoadBillReview(billReviewId, out context);
+            ValidateBillReviewVersion(review.Version, expectedVersion);
+            RequireReferencesConfirmed(review);
+            var requirements = GetRequirements(review, context);
             return new ConfirmedBill
             {
-                DocumentReviewId = billReview.DocumentReviewId,
-                BillReviewId = billReview.BillReviewId,
-                Version = billReview.Version,
+                DocumentReviewId = review.DocumentReviewId,
+                BillReviewId = review.BillReviewId,
+                Version = review.Version,
                 Context = context,
-                Bill = billReview.Bill,
-                ReferenceResolutions = billReview.ReferenceResolutions.Where(result => IsReferenceConfirmed(result) &&
+                Bill = review.Bill,
+                ReferenceResolutions = review.ReferenceResolutions.Where(result => HasValidSelection(result) &&
                     requirements.Any(requirement => MatchesRequirement(result, requirement))).ToList(),
-                ReferencesConfirmedBy = billReview.ReferencesConfirmedBy.Value,
-                ReferencesConfirmedAt = billReview.ReferencesConfirmedAt.Value
+                ReferencesConfirmedBy = review.ReferencesConfirmedBy.Value,
+                ReferencesConfirmedAt = review.ReferencesConfirmedAt.Value
             };
         }
 
-        private BillReviewValidation ValidateSavedReferences(BillReviewState data, BillContext context,
+        private BillReviewValidation ValidateSavedReferences(BillReviewState review, BillContext context,
             List<BillLookupRequirement> requirements)
         {
-            var stored = data.ReferenceResolutions ?? new List<ReferenceResolution>();
+            var stored = review.ReferenceResolutions ?? new List<ReferenceResolution>();
             // An inserted bill is a historical result; later master-data edits do not
             // remove its accepted selections or send it back into reference resolution.
-            if (data.ReviewStatus == BillReviewStatus.Completed)
-                return new BillReviewValidation { ValidReferences = stored, Issues = data.Issues };
+            if (review.ReviewStatus == BillReviewStatus.Completed)
+                return new BillReviewValidation { ValidReferences = stored, Issues = review.Issues };
             var valid = new List<ReferenceResolution>();
             var issues = new List<ValidationIssue>();
             foreach (var requirement in requirements)
@@ -275,7 +276,7 @@ namespace BillWorkflow.Common.Services
                 if (matches.Count == 0) continue;
                 var saved = matches[0];
                 ReferenceOption selected = null;
-                if (matches.Count == 1 && IsReferenceConfirmed(saved) && MatchesRequirement(saved, requirement))
+                if (matches.Count == 1 && HasValidSelection(saved) && MatchesRequirement(saved, requirement))
                     selected = GetReferenceHandler(requirement.ResolverKey).GetById(
                         saved.Reference.Id.Value, requirement, context, userId);
                 if (selected == null)
@@ -283,8 +284,8 @@ namespace BillWorkflow.Common.Services
                     issues.Add(new ValidationIssue
                     {
                         Code = BillWorkflowCodes.SavedReferenceNotAvailable,
-                        FieldPath = "ResolvedReferences." + requirement.LookupKey,
-                        Message = string.Format(BillWorkflowMessages.SavedReferenceNotAvailable, requirement.Role)
+                        FieldPath = ValidationIssue.ResolvedReferencePath(requirement.LookupKey),
+                        Message = string.Format(BillWorkflowMessages.SavedReferenceNotAvailable, requirement.DisplayName)
                     });
                     continue;
                 }
@@ -296,7 +297,7 @@ namespace BillWorkflow.Common.Services
                     ConfirmedBy = saved.ConfirmedBy, ConfirmedAt = saved.ConfirmedAt
                 });
             }
-            var reviewIssues = GetReviewIssues(data.Issues, requirements, valid);
+            var reviewIssues = GetReviewIssues(review.Issues, requirements, valid);
             reviewIssues.AddRange(issues);
             return new BillReviewValidation { ValidReferences = valid, Issues = reviewIssues };
         }
@@ -309,19 +310,19 @@ namespace BillWorkflow.Common.Services
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.InvalidSubmitReferenceStepRequest, BillWorkflowMessages.SubmitReferenceStepRequestRequired);
             BillContext context;
-            var data = LoadBillReview(billReviewId, out context);
-            ValidateBillReviewVersion(data.Version, expectedVersion);
-            RequireReadableBill(data);
-            RequireEditableReview(data);
-            RequireNoBlockingBillIssues(data);
-            var requirements = GetRequirements(data, context);
+            var review = LoadBillReview(billReviewId, out context);
+            ValidateBillReviewVersion(review.Version, expectedVersion);
+            RequireReadableBill(review);
+            RequireEditableReview(review);
+            RequireNoBlockingBillIssues(review);
+            var requirements = GetRequirements(review, context);
             var stepRequirements = GetStepRequirements(requirements, stepKey);
             var resolutions = ValidateStepSelections(selections, stepRequirements, context);
 
             ValidateCurrentContext(context);
             var update = new BillReferenceStepUpdate
             {
-                BillReviewId = data.BillReviewId,
+                BillReviewId = review.BillReviewId,
                 ReferenceResolutions = resolutions
             };
             var saved = reviewStore.SaveReferenceStep(update, expectedVersion, userId);
@@ -347,12 +348,8 @@ namespace BillWorkflow.Common.Services
                 var selected = handler.GetById(selection.Id, requirement, context, userId);
                 if (selected == null)
                 {
-                    var issue = handler.CreateNotAvailableIssue(requirement);
-                    issues.Add(new ValidationIssue
-                    {
-                        Code = issue.Code, Message = issue.Message,
-                        FieldPath = "Selections[" + index.ToString(CultureInfo.InvariantCulture) + "].Id"
-                    });
+                    var fieldPath = "Selections[" + index.ToString(CultureInfo.InvariantCulture) + "].Id";
+                    issues.Add(handler.CreateNotAvailableIssue(fieldPath));
                     continue;
                 }
                 ValidateResolutionMethod(requirement, context, selected.Id, selection.ResolutionMethod);
@@ -364,13 +361,13 @@ namespace BillWorkflow.Common.Services
             return resolutions;
         }
 
-        private SubmitReferenceStepResult ResolveNextReference(BillReviewProgress saved)
+        private SubmitReferenceStepResult ResolveNextReferenceStep(BillReviewProgress progress)
         {
             return new SubmitReferenceStepResult
             {
-                Progress = saved,
-                NextResolution = saved.NextStepKey == null ? null :
-                    ResolveReferences(saved.BillReviewId, saved.Version, saved.NextStepKey)
+                Progress = progress,
+                NextResolution = progress.NextStepKey == null ? null :
+                    ResolveReferences(progress.BillReviewId, progress.Version, progress.NextStepKey)
             };
         }
 
@@ -378,7 +375,7 @@ namespace BillWorkflow.Common.Services
             List<BillLookupRequirement> requirements, IEnumerable<ReferenceResolution> resolutions)
         {
             // Completed decisions are historical snapshots, not current source requirements.
-            var references = resolutions.Where(result => IsReferenceConfirmed(result) &&
+            var references = resolutions.Where(result => HasValidSelection(result) &&
                 (review.ReviewStatus == BillReviewStatus.Completed ||
                  requirements.Any(requirement => MatchesRequirement(result, requirement))))
                 .Select(result => new ResolvedReference(result.Reference.LookupKey, result.Reference.Role,
@@ -405,16 +402,16 @@ namespace BillWorkflow.Common.Services
             };
         }
 
-        private static BillReviewDetails CreateBillReviewDetails(BillReviewState state,
+        private static BillReviewDetails CreateBillReviewDetails(BillReviewState review,
             List<BillLookupRequirement> requirements, BillReviewValidation validation)
         {
-            var progress = CreateProgress(state, requirements, validation.ValidReferences);
+            var progress = CreateProgress(review, requirements, validation.ValidReferences);
             return new BillReviewDetails
             {
-                DocumentReviewId = state.DocumentReviewId, BillReviewId = state.BillReviewId,
-                BillIndex = state.BillIndex, Version = state.Version, ReviewStatus = state.ReviewStatus,
-                CreatedOperationID = state.CreatedOperationID,
-                Bill = state.Bill, Issues = validation.Issues,
+                DocumentReviewId = review.DocumentReviewId, BillReviewId = review.BillReviewId,
+                BillIndex = review.BillIndex, Version = review.Version, ReviewStatus = review.ReviewStatus,
+                CreatedOperationID = review.CreatedOperationID,
+                Bill = review.Bill, Issues = validation.Issues,
                 ReferenceSteps = progress.ReferenceSteps, ResolvedReferences = progress.ResolvedReferences,
                 NextStepKey = progress.NextStepKey
             };
@@ -479,6 +476,7 @@ namespace BillWorkflow.Common.Services
                 Source = CopySource(requirement.Source),
                 ResolutionMethod = result.ResolutionMethod,
                 Match = result.Match,
+                CandidateSearchLimited = result.CandidateSearchLimited,
                 Candidates = result.Candidates.Select(candidate => new ReferenceOption
                 {
                     Id = candidate.Id, Code = candidate.Code, Name = candidate.Name, LocalName = candidate.LocalName
@@ -490,8 +488,8 @@ namespace BillWorkflow.Common.Services
             string lookupKey)
         {
             var customerRequirement = requirements.SingleOrDefault(requirement => requirement.LookupKey == lookupKey);
-            if (customerRequirement == null || customerRequirement.ResolverKey != "Customer" ||
-                (customerRequirement.SourceParty != "Shipper" && customerRequirement.SourceParty != "Consignee"))
+            if (customerRequirement == null || customerRequirement.ResolverKey != ResolverKeys.Customer ||
+                !ReferenceRoles.IsCustomerParty(customerRequirement.SourceParty))
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.CustomerLookupRequired, BillWorkflowMessages.CustomerLookupRequired);
             return customerRequirement;
@@ -563,8 +561,9 @@ namespace BillWorkflow.Common.Services
             if (!hasSelection && requirement.IsRequired)
                 issues.Add(new ValidationIssue
                 {
-                    Code = BillWorkflowCodes.ReferenceRequired, FieldPath = "ResolvedReferences." + requirement.LookupKey,
-                    Message = string.Format(BillWorkflowMessages.ReferenceRequired, requirement.Role)
+                    Code = BillWorkflowCodes.ReferenceRequired,
+                    FieldPath = ValidationIssue.ResolvedReferencePath(requirement.LookupKey),
+                    Message = string.Format(BillWorkflowMessages.ReferenceRequired, requirement.DisplayName)
                 });
             return issues;
         }
@@ -576,15 +575,14 @@ namespace BillWorkflow.Common.Services
                 issue.Code != BillWorkflowCodes.SavedReferenceNotAvailable).ToList();
             foreach (var requirement in requirements)
             {
-                if (!requirement.IsRequired || IsReferenceConfirmed(FindResolution(resolutions, requirement))) continue;
+                if (!requirement.IsRequired || HasValidSelection(FindResolution(resolutions, requirement))) continue;
 
                 if (!ReferenceSearchRules.HasSearchValue(requirement.SearchValue))
                     issues.Add(new ValidationIssue
                     {
                         Code = BillWorkflowCodes.ReferenceSearchValueMissing,
                         FieldPath = requirement.Source.FieldPath,
-                        Message = string.Format(BillWorkflowMessages.ReferenceSearchValueMissing,
-                            requirement.DisplayName, requirement.ResolverKey.ToLowerInvariant())
+                        Message = string.Format(BillWorkflowMessages.ReferenceSearchValueMissing, requirement.DisplayName)
                     });
             }
             return issues;
@@ -598,44 +596,45 @@ namespace BillWorkflow.Common.Services
             return issues;
         }
 
-        private void ValidateReferenceConfirmation(BillReviewState billReview, BillContext context)
+        private void ValidateReferencesForWrite(BillReviewState review, BillContext context)
         {
-            var requirements = GetRequirements(billReview, context);
-            var issues = GetReviewIssues(billReview.Issues, requirements, billReview.ReferenceResolutions);
+            var requirements = GetRequirements(review, context);
+            var issues = GetReviewIssues(review.Issues, requirements, review.ReferenceResolutions);
             if (issues.Count > 0)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.BillFieldsNeedCorrection, string.Format(BillWorkflowMessages.BillFieldsNeedCorrection,
-                        string.Join(", ", issues.Select(issue => issue.FieldPath).Distinct())));
+                        string.Join(" ", issues.Select(issue => issue.Message).Distinct())));
 
             foreach (var requirement in requirements)
             {
-                var result = FindResolution(billReview.ReferenceResolutions, requirement);
-                if (!IsReferenceConfirmed(result))
+                var result = FindResolution(review.ReferenceResolutions, requirement);
+                if (!HasValidSelection(result))
                 {
                     if (requirement.IsRequired)
                         throw new DocumentReviewException(DocumentReviewFailure.Conflict,
-                            BillWorkflowCodes.RequiredReferencesNotConfirmed, string.Format(BillWorkflowMessages.RequiredReferencesNotConfirmed, requirement.Role));
+                            BillWorkflowCodes.RequiredReferencesNotConfirmed,
+                            string.Format(BillWorkflowMessages.RequiredReferencesNotConfirmed, requirement.DisplayName));
                     continue;
                 }
                 var handler = GetReferenceHandler(requirement.ResolverKey);
                 if (handler.GetById(result.Reference.Id.Value, requirement, context, userId) == null)
                 {
-                    var issue = handler.CreateNotAvailableIssue(requirement);
+                    var issue = handler.CreateNotAvailableIssue(ValidationIssue.ResolvedReferencePath(requirement.LookupKey));
                     throw new DocumentReviewException(DocumentReviewFailure.NotFound,
                         issue.Code, issue.Message);
                 }
             }
         }
 
-        private static void ValidateReferencesConfirmedState(BillReviewState billReview)
+        private static void RequireReferencesConfirmed(BillReviewState review)
         {
-            if (billReview.ReviewStatus != BillReviewStatus.ReferencesConfirmed ||
-                !billReview.ReferencesConfirmedBy.HasValue || !billReview.ReferencesConfirmedAt.HasValue)
+            if (review.ReviewStatus != BillReviewStatus.ReferencesConfirmed ||
+                !review.ReferencesConfirmedBy.HasValue || !review.ReferencesConfirmedAt.HasValue)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.ReferencesNotConfirmed, BillWorkflowMessages.ReferencesNotConfirmed);
         }
 
-        private static bool IsReferenceConfirmed(ReferenceResolution result)
+        private static bool HasValidSelection(ReferenceResolution result)
         {
             return result != null && result.Reference != null && result.Reference.Id > 0 &&
                 result.ResolutionMethod.HasValue && Enum.IsDefined(typeof(ResolutionMethod), result.ResolutionMethod.Value);
@@ -678,19 +677,19 @@ namespace BillWorkflow.Common.Services
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.BillReviewIdRequired, BillWorkflowMessages.BillReviewIdRequired);
 
-            var data = reviewStore.GetBillReview(billReviewId);
-            if (data == null)
+            var review = reviewStore.GetBillReview(billReviewId);
+            if (review == null)
                 throw new DocumentReviewException(DocumentReviewFailure.NotFound,
                     BillWorkflowCodes.BillReviewNotFound, BillWorkflowMessages.BillReviewNotFound);
-            context = data.ReviewStatus == BillReviewStatus.Completed
-                ? contexts.Load(data.Context.ParentReference, userId) : ValidateCurrentContext(data.Context);
-            if (data.ReviewStatus == BillReviewStatus.NotStarted) ThrowReviewNotStarted();
-            return data;
+            context = review.ReviewStatus == BillReviewStatus.Completed
+                ? contextProvider.Load(review.Context.ParentReference, userId) : ValidateCurrentContext(review.Context);
+            if (review.ReviewStatus == BillReviewStatus.NotStarted) ThrowReviewNotStarted();
+            return review;
         }
 
         private BillContext ValidateCurrentContext(BillContext context)
         {
-            var current = contexts.Load(context.ParentReference, userId);
+            var current = contextProvider.Load(context.ParentReference, userId);
             if (context.Version == null) return current;
             if (current.Version != context.Version || current.Direction != context.Direction)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
@@ -711,29 +710,29 @@ namespace BillWorkflow.Common.Services
                 BillWorkflowCodes.ReviewNotStarted, BillWorkflowMessages.ReviewNotStarted);
         }
 
-        private static void RequireReadableBill(BillReviewState data)
+        private static void RequireReadableBill(BillReviewState review)
         {
-            if (data.Bill == null)
+            if (review.Bill == null)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
-                    BillWorkflowCodes.BillReviewNotReady, BillWorkflowMessages.BillReviewNotReady, data.Issues);
+                    BillWorkflowCodes.BillReviewNotReady, BillWorkflowMessages.BillReviewNotReady, review.Issues);
         }
 
-        private static void RequireEditableReview(BillReviewState data)
+        private static void RequireEditableReview(BillReviewState review)
         {
-            if (data.ReviewStatus >= BillReviewStatus.ReferencesConfirmed)
+            if (review.ReviewStatus >= BillReviewStatus.ReferencesConfirmed)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.ReferencesAlreadyConfirmed, BillWorkflowMessages.ReferencesAlreadyConfirmed);
         }
 
-        private static void RequireBillReadyForReferences(BillReviewState data)
+        private static void RequireBillReadyForReferences(BillReviewState review)
         {
-            RequireReadableBill(data);
-            RequireNoBlockingBillIssues(data);
+            RequireReadableBill(review);
+            RequireNoBlockingBillIssues(review);
         }
 
-        private static void RequireNoBlockingBillIssues(BillReviewState data)
+        private static void RequireNoBlockingBillIssues(BillReviewState review)
         {
-            var blockingIssues = data.Issues.Where(issue => issue.Code != BillWorkflowCodes.ReferenceSearchValueMissing &&
+            var blockingIssues = review.Issues.Where(issue => issue.Code != BillWorkflowCodes.ReferenceSearchValueMissing &&
                 issue.Code != BillWorkflowCodes.SavedReferenceNotAvailable).ToList();
             if (blockingIssues.Count > 0)
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,

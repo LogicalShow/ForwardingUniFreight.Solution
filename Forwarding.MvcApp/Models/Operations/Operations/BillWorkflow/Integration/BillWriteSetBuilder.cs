@@ -41,9 +41,9 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             return new BillOperationWrite
             {
                 MasterOperationID = master.MasterOperationID,
-                BLType = 2, // House.
+                BLType = OperationCodes.HouseBLType,
                 DirectionType = master.DirectionType, TransportType = master.TransportType,
-                ShipmentType = master.ShipmentType.Value == 5 ? 2 : master.ShipmentType.Value,
+                ShipmentType = GetHouseShipmentType(master.ShipmentType.Value),
                 BranchID = master.BranchID, SalesmanID = master.SalesmanID,
                 OperationManID = master.OperationManID, CurrencyID = master.CurrencyID,
                 AgentID = master.AgentID, ShippingLineID = master.ShippingLineID,
@@ -60,19 +60,26 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             };
         }
 
+        private static int GetHouseShipmentType(int masterShipmentType)
+        {
+            return masterShipmentType == OperationCodes.ConsolidationShipment
+                ? OperationCodes.LclShipment
+                : masterShipmentType;
+        }
+
         private static List<BillPartnerWrite> CreatePartners(BillWriteSources sources)
         {
             return new List<BillPartnerWrite>
             {
                 new BillPartnerWrite
                 {
-                    OperationPartnerTypeID = 1, CustomerID = sources.ShipperID,
-                    IsOperationClient = sources.Master.DirectionType == 2
+                    OperationPartnerTypeID = OperationCodes.ShipperPartnerType, CustomerID = sources.ShipperID,
+                    IsOperationClient = sources.Master.DirectionType == OperationCodes.ExportDirection
                 },
                 new BillPartnerWrite
                 {
-                    OperationPartnerTypeID = 2, CustomerID = sources.ConsigneeID,
-                    IsOperationClient = sources.Master.DirectionType == 1
+                    OperationPartnerTypeID = OperationCodes.ConsigneePartnerType, CustomerID = sources.ConsigneeID,
+                    IsOperationClient = sources.Master.DirectionType == OperationCodes.ImportDirection
                 }
             };
         }

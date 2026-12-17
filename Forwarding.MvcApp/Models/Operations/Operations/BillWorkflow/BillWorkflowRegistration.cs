@@ -59,9 +59,14 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
                 defaults: new { controller = "DocumentReview", action = "NotFound", id = RouteParameter.Optional });
         }
 
-        public static DocumentReviewService CreateService(int userId)
+        private static string GetConnectionString()
         {
-            var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
+            return ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
+        }
+
+        public static DocumentReviewService CreateDocumentReviewService(int userId)
+        {
+            var connectionString = GetConnectionString();
             var customers = new CustomerDirectory(connectionString);
             var ports = new PortDirectory(connectionString);
             var containerTypes = new ContainerTypeDirectory(connectionString);
@@ -83,19 +88,16 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
                 });
         }
 
-        public static BillWriteService CreateBillWriteService(int userId)
+        public static BillWriteService CreateBillWriteService(int userId, DocumentReviewService reviewService)
         {
-            var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
-            return new BillWriteService(userId, CreateService(userId), CreateBillWritePreparationService(userId),
-                new BillWriteStore(connectionString));
-        }
-
-        public static BillWritePreparationService CreateBillWritePreparationService(int userId)
-        {
-            var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
-            return new BillWritePreparationService(userId, CreateService(userId),
-                new BillContextProvider(connectionString), new PortDirectory(connectionString),
+            var connectionString = GetConnectionString();
+            var preparationService = new BillWritePreparationService(
+                userId,
+                reviewService,
+                new BillContextProvider(connectionString),
+                new PortDirectory(connectionString),
                 new ContainerTypeDirectory(connectionString));
+            return new BillWriteService(userId, reviewService, preparationService, new BillWriteStore(connectionString));
         }
     }
 }

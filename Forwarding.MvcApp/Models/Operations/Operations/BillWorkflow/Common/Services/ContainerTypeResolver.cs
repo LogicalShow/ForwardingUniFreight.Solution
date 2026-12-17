@@ -13,8 +13,6 @@ namespace BillWorkflow.Common.Services
 {
     public class ContainerTypeResolver : IReferenceResolver
     {
-        public const decimal MinimumSuggestionScore = 75m;
-        private const int MaximumSuggestions = 3;
         private readonly IContainerTypeDirectory containerTypes;
 
         public ContainerTypeResolver(IContainerTypeDirectory containerTypes)
@@ -27,7 +25,7 @@ namespace BillWorkflow.Common.Services
         {
             if (requirement == null || context == null)
                 throw new ArgumentNullException(BillWorkflowMessages.LookupInputsRequired);
-            if (requirement.ResolverKey != "ContainerType")
+            if (requirement.ResolverKey != ResolverKeys.ContainerType)
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.UnsupportedContainerTypeLookup, BillWorkflowMessages.UnsupportedContainerTypeLookup);
 
@@ -75,7 +73,7 @@ namespace BillWorkflow.Common.Services
 
         private static bool IsStrictExact(string value, ContainerTypeRecord type)
         {
-            return IsDirectMatch(value, type) || IsAliasMatch(value, type);
+            return IsDirectMatch(value, type) || ReferenceAliasRules.IsMatch(value, type.MatchedAlias);
         }
 
         private static bool IsStrictExact(string left, string right)
@@ -83,21 +81,15 @@ namespace BillWorkflow.Common.Services
             return right != null && string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool IsAliasMatch(string value, ContainerTypeRecord type)
-        {
-            return !string.IsNullOrEmpty(type.MatchedAlias) &&
-                ReferenceAliasRules.Normalize(value) == ReferenceAliasRules.Normalize(type.MatchedAlias);
-        }
-
         private static List<ReferenceCandidate> RankCandidates(string value, IEnumerable<ContainerTypeRecord> records,
             bool applyMinimumScore)
         {
-            return records.GroupBy(type => type.Id).Select(group => group.First())
+            var candidates = records
+                .GroupBy(type => type.Id)
+                .Select(group => group.First())
                 .Where(type => !applyMinimumScore || HasCompatibleSize(value, type))
-                .Select(type => CreateCandidate(value, type))
-                .Where(candidate => !applyMinimumScore || candidate.Score >= MinimumSuggestionScore)
-                .OrderByDescending(candidate => candidate.Score).ThenBy(candidate => candidate.Id)
-                .Take(MaximumSuggestions).ToList();
+                .Select(type => CreateCandidate(value, type));
+            return ReferenceMatching.GetTopCandidates(candidates, applyMinimumScore);
         }
 
         private static ReferenceCandidate CreateCandidate(string value, ContainerTypeRecord type)
@@ -113,7 +105,7 @@ namespace BillWorkflow.Common.Services
                 score = fieldScore;
                 matchedField = names[index];
             }
-            if (IsAliasMatch(value, type))
+            if (ReferenceAliasRules.IsMatch(value, type.MatchedAlias))
             {
                 score = 100m;
                 matchedField = "Alias";
@@ -145,8 +137,7 @@ namespace BillWorkflow.Common.Services
         {
             var input = NormalizeForSuggestions(value);
             var target = NormalizeForSuggestions(candidate);
-            if (input.Length == 0 || target.Length == 0) return 0m;
-            return 100m * (1m - (decimal)LevenshteinDistance(input, target) / Math.Max(input.Length, target.Length));
+            return ReferenceMatching.CalculateEditSimilarity(input, target);
         }
 
         private static string NormalizeForSuggestions(string value)
@@ -158,21 +149,6 @@ namespace BillWorkflow.Common.Services
                 if (char.IsLetterOrDigit(character)) result.Append(char.ToUpperInvariant(character));
             }
             return result.ToString();
-        }
-
-        private static int LevenshteinDistance(string left, string right)
-        {
-            var previous = Enumerable.Range(0, right.Length + 1).ToArray();
-            for (var row = 1; row <= left.Length; row++)
-            {
-                var current = new int[right.Length + 1];
-                current[0] = row;
-                for (var column = 1; column <= right.Length; column++)
-                    current[column] = Math.Min(Math.Min(current[column - 1] + 1, previous[column] + 1),
-                        previous[column - 1] + (left[row - 1] == right[column - 1] ? 0 : 1));
-                previous = current;
-            }
-            return previous[right.Length];
         }
     }
 }

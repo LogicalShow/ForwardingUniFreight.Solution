@@ -14,7 +14,6 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 {
     public class ContainerTypeDirectory : IContainerTypeDirectory
     {
-        public const int CandidateSearchLimit = 200;
         private readonly string connectionString;
 
         public ContainerTypeDirectory(string connectionString)
@@ -45,13 +44,14 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
  SELECT ContainerTypeID FROM dbo.ContainerTypeAliases
  WHERE IsActive = 1 AND AliasHash = @AliasHash AND NormalizedAlias = @NormalizedAlias
 )
-SELECT TOP (4) t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, t.Notes, a.Alias AS MatchedAlias
+SELECT TOP (@ExactMatchLimit) t.ID, t.Code, t.Name, t.LocalName, t.ISOCode, t.Notes, a.Alias AS MatchedAlias
 FROM MatchingTypes m JOIN dbo.ContainerTypes t ON t.ID = m.ID
 OUTER APPLY (SELECT TOP (1) ca.Alias FROM dbo.ContainerTypeAliases ca
  WHERE ca.ContainerTypeID = t.ID AND ca.IsActive = 1 AND ca.AliasHash = @AliasHash
    AND ca.NormalizedAlias = @NormalizedAlias ORDER BY ca.ID) a
 WHERE " + eligibility + " ORDER BY t.ID;";
                     command.Parameters.Add("@Value", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = value.Trim();
+                    command.Parameters.Add("@ExactMatchLimit", SqlDbType.Int).Value = ReferenceSearchRules.ExactMatchLimit;
                     var normalizedAlias = ReferenceAliasRules.Normalize(value);
                     command.Parameters.Add("@NormalizedAlias", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = normalizedAlias;
                     command.Parameters.Add("@AliasHash", SqlDbType.Binary, 32).Value = ReferenceAliasRules.GetHash(normalizedAlias);
@@ -63,7 +63,8 @@ WHERE " + eligibility + " ORDER BY t.ID;";
         public ContainerTypeSearchResult FindCandidates(string value, BillContext context, int actingUserId)
         {
             ReferenceSearchRules.ValidateSearch(value, 1, 1);
-            var words = ContainerTypeResolver.GetSearchWords(value).OrderByDescending(word => word.Length).Take(4).ToList();
+            var words = ContainerTypeResolver.GetSearchWords(value)
+                .OrderByDescending(word => word.Length).Take(ReferenceSearchRules.MaximumSearchWords).ToList();
             if (words.Count == 0) return new ContainerTypeSearchResult();
             var fragments = words.SelectMany(word => Enumerable.Range(0, Math.Max(1, word.Length - 2))
                 .Select(index => word.Substring(index, Math.Min(3, word.Length)))).Distinct().ToList();
@@ -83,11 +84,12 @@ WHERE " + eligibility + " ORDER BY t.ID;";
                         eligibility + " AND (" + string.Join(" OR ", conditions) + ") ORDER BY (" +
                         string.Join(" + ", wordScores) + ") DESC, (" +
                         string.Join(" + ", conditions.Select(condition => "CASE WHEN " + condition + " THEN 1 ELSE 0 END")) + ") DESC, t.ID;";
-                    command.Parameters.Add("@Limit", SqlDbType.Int).Value = CandidateSearchLimit + 1;
+                    command.Parameters.Add("@Limit", SqlDbType.Int).Value = ReferenceSearchRules.CandidateSearchLimit + 1;
                     var records = ReadContainerTypes(command);
                     return new ContainerTypeSearchResult
                     {
-                        ContainerTypes = records.Take(CandidateSearchLimit).ToList(), IsLimited = records.Count > CandidateSearchLimit
+                        ContainerTypes = records.Take(ReferenceSearchRules.CandidateSearchLimit).ToList(),
+                        IsLimited = records.Count > ReferenceSearchRules.CandidateSearchLimit
                     };
                 }
             }

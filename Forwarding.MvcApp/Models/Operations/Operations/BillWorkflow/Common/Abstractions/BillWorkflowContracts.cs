@@ -39,7 +39,7 @@ namespace BillWorkflow.Common.Abstractions
         string ResolverKey { get; }
         ReferenceMatchResult Resolve(BillLookupRequirement requirement, BillContext context, int userId);
         ReferenceOption GetById(int id, BillLookupRequirement requirement, BillContext context, int userId);
-        ValidationIssue CreateNotAvailableIssue(BillLookupRequirement requirement);
+        ValidationIssue CreateNotAvailableIssue(string fieldPath);
     }
 
     public interface ICustomerDirectory

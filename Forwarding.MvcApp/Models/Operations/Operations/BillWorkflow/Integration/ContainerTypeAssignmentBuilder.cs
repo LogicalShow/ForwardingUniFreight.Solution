@@ -33,22 +33,22 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         private static bool IsContainerReference(ReferenceResolution result)
         {
             if (result == null) return false;
-            if (result.ResolverKey == "ContainerType") return true;
+            if (result.ResolverKey == ResolverKeys.ContainerType) return true;
             var reference = result.Reference;
-            return reference != null && (reference.Role == "ContainerType" ||
-                (reference.LookupKey ?? "").StartsWith("ContainerType:", StringComparison.Ordinal));
+            return reference != null && (reference.Role == ReferenceRoles.ContainerType ||
+                (reference.LookupKey ?? "").StartsWith(ContainerTypeLookup.LookupKeyPrefix, StringComparison.Ordinal));
         }
 
         private static void ValidateReference(ReferenceResolution saved)
         {
             var reference = saved.Reference;
             if (reference == null || string.IsNullOrWhiteSpace(reference.LookupKey) ||
-                reference.Id.GetValueOrDefault() <= 0 || reference.Role != "ContainerType" ||
-                saved.ResolverKey != "ContainerType" || saved.SourceParty != null)
+                reference.Id.GetValueOrDefault() <= 0 || reference.Role != ReferenceRoles.ContainerType ||
+                saved.ResolverKey != ResolverKeys.ContainerType || saved.SourceParty != null)
                 throw InvalidSelections(reference?.LookupKey);
 
             var source = saved.Source;
-            if (source == null || source.FieldPath != "Containers[].Type" ||
+            if (source == null || source.FieldPath != ContainerTypeLookup.FieldPath ||
                 source.ItemIndexes == null || source.ItemIndexes.Count == 0)
                 throw InvalidSelections(reference.LookupKey);
 
@@ -59,14 +59,14 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 
         private static DocumentReviewException InvalidSelections(string lookupKey = null)
         {
-            var field = lookupKey == null ? "ResolvedReferences" : "ResolvedReferences." + lookupKey;
             return new DocumentReviewException(DocumentReviewFailure.Conflict,
                 BillWorkflowCodes.ContainerTypeSelectionsInvalid, BillWorkflowMessages.ContainerTypeSelectionsInvalid,
                 new List<ValidationIssue>
                 {
                     new ValidationIssue
                     {
-                        Code = BillWorkflowCodes.ContainerTypeSelectionsInvalid, FieldPath = field,
+                        Code = BillWorkflowCodes.ContainerTypeSelectionsInvalid,
+                        FieldPath = ValidationIssue.ResolvedReferencePath(lookupKey),
                         Message = BillWorkflowMessages.ContainerTypeSelectionsInvalid
                     }
                 });

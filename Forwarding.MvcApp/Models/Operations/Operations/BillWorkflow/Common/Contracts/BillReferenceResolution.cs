@@ -33,6 +33,7 @@ namespace BillWorkflow.Common.Contracts
         public ResolutionMethod? ResolutionMethod { get; set; }
         public ReferenceOption Match { get; set; }
         public List<ReferenceOption> Candidates { get; set; }
+        public bool CandidateSearchLimited { get; set; }
     }
 
     public class ReferenceOption

@@ -17,20 +17,21 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
     [BillWorkflowExceptionFilter]
     public class DocumentReviewController : ApiController
     {
-        private readonly DocumentReviewService service;
+        private readonly DocumentReviewService reviewService;
         private readonly BillWriteService writeService;
 
         public DocumentReviewController()
-            : this(BillWorkflowRegistration.CreateService(WebSecurity.CurrentUserId),
-                BillWorkflowRegistration.CreateBillWriteService(WebSecurity.CurrentUserId))
         {
+            var userId = WebSecurity.CurrentUserId;
+            reviewService = BillWorkflowRegistration.CreateDocumentReviewService(userId);
+            writeService = BillWorkflowRegistration.CreateBillWriteService(userId, reviewService);
         }
 
-        public DocumentReviewController(DocumentReviewService service, BillWriteService writeService)
+        public DocumentReviewController(DocumentReviewService reviewService, BillWriteService writeService)
         {
-            if (service == null || writeService == null)
+            if (reviewService == null || writeService == null)
                 throw new ArgumentNullException(BillWorkflowMessages.ControllerDependenciesRequired);
-            this.service = service;
+            this.reviewService = reviewService;
             this.writeService = writeService;
         }
 
@@ -52,7 +53,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
             if (!ModelState.IsValid || request == null || request.AIDocumentExtractionID == Guid.Empty)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidDocumentReviewRequest,
                     BillWorkflowMessages.DocumentReviewRequestRequired);
-            var summary = service.GetDocumentReview(request.AIDocumentExtractionID);
+            var summary = reviewService.GetDocumentReview(request.AIDocumentExtractionID);
             return CreateSuccessResponse(HttpStatusCode.OK, summary);
         }
 
@@ -62,7 +63,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
             if (!ModelState.IsValid)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidBillReviewId,
                     BillWorkflowMessages.BillReviewIdInvalid);
-            var details = service.GetBillReview(billReviewId);
+            var details = reviewService.GetBillReview(billReviewId);
             var response = CreateSuccessResponse(HttpStatusCode.OK, details);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             return response;
@@ -74,7 +75,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
             if (!ModelState.IsValid || request == null)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidBillReviewPage,
                     string.Format(BillWorkflowMessages.BillReviewsRequestRequired, DocumentReviewService.MaximumBillPageSize));
-            var page = service.GetBillReviews(request.DocumentReviewId, request.Page, request.PageSize);
+            var page = reviewService.GetBillReviews(request.DocumentReviewId, request.Page, request.PageSize);
             var response = CreateSuccessResponse(HttpStatusCode.OK, page);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
             return response;
@@ -87,7 +88,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
                 request.ExpectedVersion <= 0 || string.IsNullOrWhiteSpace(request.StepKey))
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidReferenceResolutionRequest,
                     BillWorkflowMessages.ReferenceResolutionRequestRequired);
-            var result = service.ResolveReferences(request.BillReviewId, request.ExpectedVersion,
+            var result = reviewService.ResolveReferences(request.BillReviewId, request.ExpectedVersion,
                 request.StepKey);
             var response = CreateSuccessResponse(HttpStatusCode.OK, result);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
@@ -102,7 +103,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
                 request.Selections == null || request.Selections.Count == 0)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidSubmitReferenceStepRequest,
                     BillWorkflowMessages.SubmitReferenceStepRequestRequired);
-            var result = service.SubmitReferenceStep(request.BillReviewId, request.ExpectedVersion,
+            var result = reviewService.SubmitReferenceStep(request.BillReviewId, request.ExpectedVersion,
                 request.StepKey, request.Selections);
             var response = CreateSuccessResponse(HttpStatusCode.OK, result);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
@@ -116,7 +117,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
                 request.ExpectedVersion <= 0)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidReferenceConfirmationRequest,
                     BillWorkflowMessages.ConfirmationRequestRequired);
-            var result = service.ConfirmReferences(request.BillReviewId, request.ExpectedVersion,
+            var result = reviewService.ConfirmReferences(request.BillReviewId, request.ExpectedVersion,
                 request.RememberAlias ?? true);
             var response = CreateSuccessResponse(HttpStatusCode.OK, result);
             response.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
@@ -132,7 +133,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
             if (string.IsNullOrWhiteSpace(request.LookupKey))
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.CustomerLookupRequired,
                     BillWorkflowMessages.CustomerLookupRequired);
-            var customers = service.SearchCustomers(request.BillReviewId, request.LookupKey, request.SearchText,
+            var customers = reviewService.SearchCustomers(request.BillReviewId, request.LookupKey, request.SearchText,
                 request.Page, request.PageSize);
             return CreateSuccessResponse(HttpStatusCode.OK, customers);
         }
@@ -143,7 +144,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
             if (!ModelState.IsValid || request == null || request.BillReviewId == Guid.Empty)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidReferenceSearch,
                     BillWorkflowMessages.InvalidReferenceSearch);
-            var ports = service.SearchPorts(request.BillReviewId, request.SearchText, request.Page, request.PageSize);
+            var ports = reviewService.SearchPorts(request.BillReviewId, request.SearchText, request.Page, request.PageSize);
             return CreateSuccessResponse(HttpStatusCode.OK, ports);
         }
 
@@ -153,7 +154,7 @@ namespace Forwarding.MvcApp.Controllers.Operations.API_Operations.BillWorkflow
             if (!ModelState.IsValid || request == null || request.BillReviewId == Guid.Empty)
                 return CreateErrorResponse(HttpStatusCode.BadRequest, BillWorkflowCodes.InvalidReferenceSearch,
                     BillWorkflowMessages.InvalidReferenceSearch);
-            var containerTypes = service.SearchContainerTypes(request.BillReviewId, request.SearchText,
+            var containerTypes = reviewService.SearchContainerTypes(request.BillReviewId, request.SearchText,
                 request.Page, request.PageSize);
             return CreateSuccessResponse(HttpStatusCode.OK, containerTypes);
         }

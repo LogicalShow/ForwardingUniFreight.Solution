@@ -18,7 +18,7 @@ namespace BillWorkflow.Common.Services
             this.ports = ports;
         }
 
-        public string ResolverKey { get { return "Port"; } }
+        public string ResolverKey { get { return ResolverKeys.Port; } }
 
         public ReferenceMatchResult Resolve(BillLookupRequirement requirement, BillContext context, int userId)
         {
@@ -35,11 +35,12 @@ namespace BillWorkflow.Common.Services
             };
         }
 
-        public ValidationIssue CreateNotAvailableIssue(BillLookupRequirement requirement)
+        public ValidationIssue CreateNotAvailableIssue(string fieldPath)
         {
             return new ValidationIssue
             {
-                Code = BillWorkflowCodes.PortNotAvailable, FieldPath = "Id",
+                Code = BillWorkflowCodes.PortNotAvailable,
+                FieldPath = fieldPath,
                 Message = BillWorkflowMessages.PortNotAvailable
             };
         }

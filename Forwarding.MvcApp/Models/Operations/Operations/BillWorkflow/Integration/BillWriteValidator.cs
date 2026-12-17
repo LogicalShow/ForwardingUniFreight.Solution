@@ -24,8 +24,8 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 
             ValidateMaster(sources, issues);
             ValidateParties(sources, issues);
-            ValidatePort(sources.PortOfLoading, "PortOfLoading", issues);
-            ValidatePort(sources.PortOfDischarge, "PortOfDischarge", issues);
+            ValidatePort(sources.PortOfLoading, ReferenceRoles.PortOfLoading, issues);
+            ValidatePort(sources.PortOfDischarge, ReferenceRoles.PortOfDischarge, issues);
             ValidateContainerAssignments(sources, issues);
             return issues;
         }
@@ -50,13 +50,13 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             if (master.MasterOperationID <= 0 || string.IsNullOrWhiteSpace(master.Version) ||
                 !long.TryParse(review.Context.ParentReference, NumberStyles.None, CultureInfo.InvariantCulture, out masterId) ||
                 masterId != master.MasterOperationID || master.Version != review.Context.Version ||
-                review.Context.Direction != (master.DirectionType == 1 ? "Import" : "Export"))
+                review.Context.Direction != OperationCodes.GetDirectionName(master.DirectionType))
                 AddIssue(issues, BillWorkflowCodes.MasterContextChanged, "Master",
                     BillWorkflowMessages.MasterContextChanged);
-            if (master.DirectionType != 1 && master.DirectionType != 2)
+            if (!OperationCodes.IsSupportedDirection(master.DirectionType))
                 AddIssue(issues, BillWorkflowCodes.UnsupportedDirection, "Master.DirectionType",
                     BillWorkflowMessages.UnsupportedDirection);
-            if (master.TransportType != 1)
+            if (master.TransportType != OperationCodes.OceanTransport)
                 AddIssue(issues, BillWorkflowCodes.BillWriteTransportNotSupported, "Master.TransportType",
                     BillWorkflowMessages.BillWriteTransportNotSupported);
             if (!master.ShipmentType.HasValue || master.ShipmentType.Value <= 0)
@@ -67,11 +67,13 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         private static void ValidateParties(BillWriteSources sources, List<ValidationIssue> issues)
         {
             if (sources.ShipperID <= 0)
-                AddIssue(issues, BillWorkflowCodes.RequiredReferencesNotConfirmed, "ShipperID",
-                    string.Format(CultureInfo.InvariantCulture, BillWorkflowMessages.RequiredReferencesNotConfirmed, "Shipper"));
+                AddIssue(issues, BillWorkflowCodes.RequiredReferencesNotConfirmed, nameof(sources.ShipperID),
+                    string.Format(CultureInfo.InvariantCulture, BillWorkflowMessages.RequiredReferencesNotConfirmed,
+                        ReferenceRoles.GetDisplayName(ReferenceRoles.Shipper)));
             if (sources.ConsigneeID <= 0)
-                AddIssue(issues, BillWorkflowCodes.RequiredReferencesNotConfirmed, "ConsigneeID",
-                    string.Format(CultureInfo.InvariantCulture, BillWorkflowMessages.RequiredReferencesNotConfirmed, "Consignee"));
+                AddIssue(issues, BillWorkflowCodes.RequiredReferencesNotConfirmed, nameof(sources.ConsigneeID),
+                    string.Format(CultureInfo.InvariantCulture, BillWorkflowMessages.RequiredReferencesNotConfirmed,
+                        ReferenceRoles.GetDisplayName(ReferenceRoles.Consignee)));
         }
 
         private static void ValidatePort(PortRecord port, string field, List<ValidationIssue> issues)
@@ -95,7 +97,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
                         BillWorkflowMessages.ContainerTypeNotAvailable);
             }
             if (sources.ContainerTypeIds.Keys.Any(index => index < 0 || index >= containers.Count))
-                AddIssue(issues, BillWorkflowCodes.ContainerTypeAssignmentsInvalid, "ContainerTypeIds",
+                AddIssue(issues, BillWorkflowCodes.ContainerTypeAssignmentsInvalid, nameof(sources.ContainerTypeIds),
                     BillWorkflowMessages.ContainerTypeAssignmentsInvalid);
         }
 

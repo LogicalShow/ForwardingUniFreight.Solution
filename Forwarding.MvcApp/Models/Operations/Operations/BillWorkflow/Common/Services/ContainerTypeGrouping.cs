@@ -26,17 +26,17 @@ namespace BillWorkflow.Common.Services
                 {
                     lookup = new BillReferenceLookup
                     {
-                        LookupKey = "ContainerType:" + lookups.Count.ToString(CultureInfo.InvariantCulture),
-                        Role = "ContainerType",
+                        LookupKey = ContainerTypeLookup.LookupKeyPrefix + lookups.Count.ToString(CultureInfo.InvariantCulture),
+                        Role = ReferenceRoles.ContainerType,
                         SearchValue = value,
-                        Source = new BillLookupSource("Containers[].Type")
+                        Source = new BillLookupSource(ContainerTypeLookup.FieldPath)
                     };
                     lookups.Add(lookup);
                     if (!missingType) groups.Add(normalized, lookup);
                 }
                 lookup.Source.ItemIndexes.Add(index);
             }
-            return new BillReferenceStep { StepKey = "ContainerTypes", Lookups = lookups.AsReadOnly() };
+            return new BillReferenceStep { StepKey = ContainerTypeLookup.StepKey, Lookups = lookups.AsReadOnly() };
         }
 
         private static string Normalize(string value)

@@ -18,7 +18,7 @@ namespace BillWorkflow.Common.Services
             this.containerTypes = containerTypes;
         }
 
-        public string ResolverKey { get { return "ContainerType"; } }
+        public string ResolverKey { get { return ResolverKeys.ContainerType; } }
 
         public ReferenceMatchResult Resolve(BillLookupRequirement requirement, BillContext context, int userId)
         {
@@ -36,11 +36,12 @@ namespace BillWorkflow.Common.Services
             };
         }
 
-        public ValidationIssue CreateNotAvailableIssue(BillLookupRequirement requirement)
+        public ValidationIssue CreateNotAvailableIssue(string fieldPath)
         {
             return new ValidationIssue
             {
-                Code = BillWorkflowCodes.ContainerTypeNotAvailable, FieldPath = "Id",
+                Code = BillWorkflowCodes.ContainerTypeNotAvailable,
+                FieldPath = fieldPath,
                 Message = BillWorkflowMessages.ContainerTypeNotAvailable
             };
         }

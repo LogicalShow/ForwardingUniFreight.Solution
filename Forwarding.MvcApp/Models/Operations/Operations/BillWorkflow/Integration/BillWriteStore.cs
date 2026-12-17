@@ -15,7 +15,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
     public class BillWriteStore
     {
         private readonly string connectionString;
-        private readonly BillContextProvider contexts;
+        private readonly BillContextProvider contextProvider;
         private readonly CustomerDirectory customers;
         private readonly PortDirectory ports;
         private readonly ContainerTypeDirectory containerTypes;
@@ -24,7 +24,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         {
             if (string.IsNullOrWhiteSpace(connectionString)) throw new ArgumentException(BillWorkflowMessages.ConnectionRequired);
             this.connectionString = connectionString;
-            contexts = new BillContextProvider(connectionString);
+            contextProvider = new BillContextProvider(connectionString);
             customers = new CustomerDirectory(connectionString);
             ports = new PortDirectory(connectionString);
             containerTypes = new ContainerTypeDirectory(connectionString);
@@ -61,7 +61,8 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
                 throw new ArgumentException(BillWorkflowMessages.InvalidBillCompletionRequest);
             var context = LockDocument(connection, transaction, writeSet);
             var bill = LockBill(connection, transaction, writeSet);
-            var master = contexts.LoadMasterOperationForWrite(writeSet.Operation.MasterOperationID, userId, connection, transaction);
+            var master = contextProvider.LoadMasterOperationForWrite(
+                writeSet.Operation.MasterOperationID, userId, connection, transaction);
             if (bill.Status == BillReviewStatus.Completed)
                 return ReadCompletionResult(connection, transaction, writeSet.BillReviewId);
             RequireConfirmedVersion(bill, writeSet);
@@ -140,7 +141,7 @@ WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID;"))
         private static void RequireCurrentContext(BillContext context, MasterOperationContext master, BillWriteSet writeSet)
         {
             if (context.Version != master.Version || master.Version != writeSet.MasterContextVersion ||
-                context.Direction != (master.DirectionType == 1 ? "Import" : "Export"))
+                context.Direction != OperationCodes.GetDirectionName(master.DirectionType))
                 throw Conflict(BillWorkflowCodes.MasterContextChanged, BillWorkflowMessages.MasterContextChanged);
         }
 
@@ -152,13 +153,15 @@ WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID;"))
                 throw new DocumentReviewException(DocumentReviewFailure.Conflict,
                     BillWorkflowCodes.BillReviewNotReady, BillWorkflowMessages.BillReviewNotReady, parsed.Issues);
             var references = JsonConvert.DeserializeObject<List<ReferenceResolution>>(record.ReferencesJson);
-            var shipperId = GetReferenceId(references, "Shipper");
-            var consigneeId = GetReferenceId(references, "Consignee");
-            RequireCustomer(connection, transaction, context, userId, shipperId, "Shipper");
-            RequireCustomer(connection, transaction, context, userId, consigneeId, "Consignee");
-            var loading = RequirePort(connection, transaction, context, userId, GetReferenceId(references, "PortOfLoading"));
-            var discharge = RequirePort(connection, transaction, context, userId, GetReferenceId(references, "PortOfDischarge"));
-            var typeIds = GetContainerTypeIds(connection, transaction, context, userId, references);
+            var shipperId = GetConfirmedReferenceId(references, ReferenceRoles.Shipper);
+            var consigneeId = GetConfirmedReferenceId(references, ReferenceRoles.Consignee);
+            RequireCustomer(connection, transaction, context, userId, shipperId, ReferenceRoles.Shipper);
+            RequireCustomer(connection, transaction, context, userId, consigneeId, ReferenceRoles.Consignee);
+            var loadingPort = RequirePort(connection, transaction, context, userId,
+                GetConfirmedReferenceId(references, ReferenceRoles.PortOfLoading));
+            var dischargePort = RequirePort(connection, transaction, context, userId,
+                GetConfirmedReferenceId(references, ReferenceRoles.PortOfDischarge));
+            var containerTypeIds = GetContainerTypeIdsByIndex(connection, transaction, context, userId, references);
             return new BillWriteSetBuilder().Build(new BillWriteSources
             {
                 Review = new ConfirmedBill
@@ -167,11 +170,11 @@ WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID;"))
                     Version = record.Version, Context = context, Bill = parsed.Bill, ReferenceResolutions = references
                 },
                 Master = master, ShipperID = shipperId, ConsigneeID = consigneeId,
-                PortOfLoading = loading, PortOfDischarge = discharge, ContainerTypeIds = typeIds
+                PortOfLoading = loadingPort, PortOfDischarge = dischargePort, ContainerTypeIds = containerTypeIds
             });
         }
 
-        private IReadOnlyDictionary<int, int> GetContainerTypeIds(SqlConnection connection, SqlTransaction transaction,
+        private IReadOnlyDictionary<int, int> GetContainerTypeIdsByIndex(SqlConnection connection, SqlTransaction transaction,
             BillContext context, int userId, IReadOnlyList<ReferenceResolution> references)
         {
             var assignments = new ContainerTypeAssignmentBuilder().Build(references);
@@ -181,13 +184,14 @@ WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID;"))
             return assignments;
         }
 
-        private static int GetReferenceId(List<ReferenceResolution> references, string role)
+        private static int GetConfirmedReferenceId(List<ReferenceResolution> references, string role)
         {
             var matches = (references ?? new List<ReferenceResolution>()).Where(r => r != null && r.Reference != null &&
                 r.Reference.LookupKey == role && r.Reference.Role == role && r.Reference.Id > 0).ToList();
             if (matches.Count != 1)
                 throw Conflict(BillWorkflowCodes.RequiredReferencesNotConfirmed,
-                    string.Format(CultureInfo.InvariantCulture, BillWorkflowMessages.RequiredReferencesNotConfirmed, role));
+                    string.Format(CultureInfo.InvariantCulture, BillWorkflowMessages.RequiredReferencesNotConfirmed,
+                        ReferenceRoles.GetDisplayName(role)));
             return matches[0].Reference.Id.Value;
         }
 
@@ -207,9 +211,10 @@ WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID;"))
 
         private static void RequireUniqueHouse(SqlConnection connection, SqlTransaction transaction, string houseNumber)
         {
-            using (var command = CreateCommand(connection, transaction, @"
+            // Keep the house type literal in SQL so the filtered house-number index can be used.
+            using (var command = CreateCommand(connection, transaction, $@"
 SELECT TOP (1) ID FROM dbo.Operations WITH (UPDLOCK, HOLDLOCK)
-WHERE BLType = 2 AND HouseNumber = @HouseNumber;"))
+WHERE BLType = {OperationCodes.HouseBLType} AND HouseNumber = @HouseNumber;"))
             {
                 Add(command, "@HouseNumber", SqlDbType.NVarChar, houseNumber, 50);
                 if (command.ExecuteScalar() != null)
@@ -230,7 +235,7 @@ INSERT dbo.Operations
   GrossWeight, Volume, NumberOfPackages, NumberOfHousesConnected, ATAPODAlarmStatus,
   CreatorUserID, CreationDate, ModificatorUserID, ModificationDate)
 SELECT m.Code, m.CodeSerial, @HouseNumber, @BookingNumber, @BranchID, @SalesmanID, @OperationManID, @CurrencyID,
-  2, N'fa-link', N'house-icon-style', @DirectionType, @DirectionIconName, @DirectionIconStyle,
+  @BLType, N'fa-link', N'house-icon-style', @DirectionType, @DirectionIconName, @DirectionIconStyle,
   @TransportType, @TransportIconName, @TransportIconStyle, @ShipmentType, @ShipperID, @ConsigneeID,
   @AgentID, @ShippingLineID, @POLCountryID, @POL, @PODCountryID, @POD, @VesselID, @StageID, @MasterID,
   @Now, CONVERT(datetime,'20520101',112), @IssueDate, 0, 0, 0, 0,
@@ -245,6 +250,7 @@ SELECT CONVERT(bigint, SCOPE_IDENTITY());"))
                 Add(command, "@SalesmanID", SqlDbType.Int, operation.SalesmanID);
                 Add(command, "@OperationManID", SqlDbType.Int, operation.OperationManID);
                 Add(command, "@CurrencyID", SqlDbType.Int, operation.CurrencyID);
+                Add(command, "@BLType", SqlDbType.Int, operation.BLType);
                 Add(command, "@DirectionType", SqlDbType.Int, operation.DirectionType);
                 Add(command, "@DirectionIconName", SqlDbType.NVarChar, operation.DirectionIconName, 30);
                 Add(command, "@DirectionIconStyle", SqlDbType.NVarChar, operation.DirectionIconStyle, 50);
@@ -293,21 +299,21 @@ VALUES (@OperationID, @TypeID, @CustomerID, @IsClient, @UserID, @Now, @UserID, @
         private static void InsertMainRouting(SqlConnection connection, SqlTransaction transaction, long operationId,
             string voyage, int userId, DateTime now)
         {
-            // The existing Operations UI expects main carriage (30). Unknown movement
-            // dates use the same 1900 sentinel as its normal insertion path.
+            // Unknown movement dates use the same 1900 sentinel as the Operations UI.
             using (var command = CreateCommand(connection, transaction, @"
 INSERT dbo.Routings
  (OperationID, RoutingTypeID, TransportType, TransportIconName, TransportIconStyle,
   POLCountryID, POL, PODCountryID, POD, VesselID, ShippingLineID, VoyageOrTruckNumber,
   ETAPOLDate, ATAPOLDate, ExpectedDeparture, ActualDeparture, ExpectedArrival, ActualArrival,
   IsFleet, IsLoaded, CreatorUserID, CreationDate, ModificatorUserID, ModificationDate)
-SELECT ID, 30, TransportType, TransportIconName, TransportIconStyle,
+SELECT ID, @RoutingTypeID, TransportType, TransportIconName, TransportIconStyle,
   POLCountryID, POL, PODCountryID, POD, VesselID, ShippingLineID, @Voyage,
   @UnknownDate, @UnknownDate, @UnknownDate, @UnknownDate, @UnknownDate, @UnknownDate,
   0, 0, @UserID, @Now, @UserID, @Now
 FROM dbo.Operations WHERE ID = @OperationID;"))
             {
                 Add(command, "@OperationID", SqlDbType.BigInt, operationId);
+                Add(command, "@RoutingTypeID", SqlDbType.Int, OperationCodes.MainCarriageRoutingType);
                 Add(command, "@Voyage", SqlDbType.NVarChar, voyage, -1);
                 Add(command, "@UnknownDate", SqlDbType.DateTime, new DateTime(1900, 1, 1));
                 AddAudit(command, userId, now);
@@ -362,13 +368,14 @@ INSERT dbo.OperationContainersAndPackages
  (OperationID, ContainerTypeID, ContainerNumber, CarrierSeal, Quantity, NumberOfPackagesOnContainer,
   GrossWeight, Volume, IsAsAgreed, IsMinimum, IsOwnedByCompany, IsFull,
   CreatorUserID, CreationDate, ModificatorUserID, ModificationDate)
-VALUES (@MasterID, @TypeID, @Number, @Seal, 1, @Packages, @Weight, @Volume, 0, 0, 0, 1, @UserID, @Now, @UserID, @Now);
+VALUES (@MasterID, @TypeID, @Number, @Seal, @Quantity, @Packages, @Weight, @Volume, 0, 0, 0, 1, @UserID, @Now, @UserID, @Now);
 SELECT CONVERT(bigint, SCOPE_IDENTITY());"))
             {
                 Add(command, "@MasterID", SqlDbType.BigInt, masterId);
                 Add(command, "@TypeID", SqlDbType.Int, container.ContainerTypeID);
                 Add(command, "@Number", SqlDbType.NVarChar, container.ContainerNumber, 50);
                 Add(command, "@Seal", SqlDbType.NVarChar, container.CarrierSeal, 15);
+                Add(command, "@Quantity", SqlDbType.Int, container.Quantity);
                 Add(command, "@Packages", SqlDbType.Int, container.NumberOfPackagesOnContainer);
                 AddAmount(command, "@Weight", container.GrossWeight);
                 AddAmount(command, "@Volume", container.Volume);
@@ -394,9 +401,10 @@ VALUES (@OperationID, @ContainerID, @UserID, @Now, @UserID, @Now);"))
 
         private void UpdateMaster(SqlConnection connection, SqlTransaction transaction, BillWriteSet writeSet, int userId, DateTime now)
         {
-            using (var command = CreateCommand(connection, transaction, @"
+            using (var command = CreateCommand(connection, transaction, $@"
 UPDATE dbo.Operations
-SET NumberOfHousesConnected = (SELECT COUNT(*) FROM dbo.Operations WHERE MasterOperationID = @MasterID AND BLType = 2),
+SET NumberOfHousesConnected = (SELECT COUNT(*) FROM dbo.Operations
+                               WHERE MasterOperationID = @MasterID AND BLType = {OperationCodes.HouseBLType}),
     ModificatorUserID = @UserID, ModificationDate = @Now
 WHERE ID = @MasterID;"))
             {
@@ -404,7 +412,8 @@ WHERE ID = @MasterID;"))
                 AddAudit(command, userId, now);
                 command.ExecuteNonQuery();
             }
-            var master = contexts.LoadMasterOperationForWrite(writeSet.Operation.MasterOperationID, userId, connection, transaction);
+            var master = contextProvider.LoadMasterOperationForWrite(
+                writeSet.Operation.MasterOperationID, userId, connection, transaction);
             using (var command = CreateCommand(connection, transaction, @"
 UPDATE dbo.AIDocumentExtractions SET ReviewContextJson = @Context WHERE ID = @DocumentID;"))
             {
@@ -412,7 +421,7 @@ UPDATE dbo.AIDocumentExtractions SET ReviewContextJson = @Context WHERE ID = @Do
                 // Refresh this document's stamp so its other bills can continue normally.
                 Add(command, "@Context", SqlDbType.NVarChar, JsonConvert.SerializeObject(new
                 {
-                    Direction = master.DirectionType == 1 ? "Import" : "Export", Version = master.Version
+                    Direction = OperationCodes.GetDirectionName(master.DirectionType), Version = master.Version
                 }), -1);
                 Add(command, "@DocumentID", SqlDbType.UniqueIdentifier, writeSet.DocumentReviewId);
                 command.ExecuteNonQuery();
@@ -424,15 +433,17 @@ UPDATE dbo.AIDocumentExtractions SET ReviewContextJson = @Context WHERE ID = @Do
         {
             using (var command = CreateCommand(connection, transaction, @"
 UPDATE dbo.AIDocumentBills
-SET OperationID = @OperationID, ReviewStatus = 3, CompletedBy = @UserID, CompletedAt = @Now,
+SET OperationID = @OperationID, ReviewStatus = @Completed, CompletedBy = @UserID, CompletedAt = @Now,
     UpdatedBy = @UserID, UpdatedAt = @Now, Version = Version + 1
-WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID AND Version = @Version AND ReviewStatus = 2;
+WHERE ID = @BillID AND AIDocumentExtractionID = @DocumentID AND Version = @Version AND ReviewStatus = @ReferencesConfirmed;
 SELECT @@ROWCOUNT;"))
             {
                 Add(command, "@OperationID", SqlDbType.BigInt, operationId);
                 Add(command, "@BillID", SqlDbType.UniqueIdentifier, writeSet.BillReviewId);
                 Add(command, "@DocumentID", SqlDbType.UniqueIdentifier, writeSet.DocumentReviewId);
                 Add(command, "@Version", SqlDbType.Int, writeSet.ExpectedReviewVersion);
+                Add(command, "@ReferencesConfirmed", SqlDbType.Int, (int)BillReviewStatus.ReferencesConfirmed);
+                Add(command, "@Completed", SqlDbType.Int, (int)BillReviewStatus.Completed);
                 AddAudit(command, userId, now);
                 if (Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture) != 1)
                     throw Conflict(BillWorkflowCodes.BillReviewVersionChanged, BillWorkflowMessages.BillReviewVersionChanged);
@@ -445,9 +456,10 @@ SELECT @@ROWCOUNT;"))
 SELECT b.ID, b.Version, b.OperationID AS CreatedOperationID, o.Code
 FROM dbo.AIDocumentBills b JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 JOIN dbo.Operations o ON o.ID = b.OperationID
-WHERE b.ID = @BillID AND b.ReviewStatus = 3;"))
+WHERE b.ID = @BillID AND b.ReviewStatus = @Completed;"))
             {
                 Add(command, "@BillID", SqlDbType.UniqueIdentifier, billId);
+                Add(command, "@Completed", SqlDbType.Int, (int)BillReviewStatus.Completed);
                 using (var reader = command.ExecuteReader())
                 {
                     if (!reader.Read()) throw Conflict(BillWorkflowCodes.BillCompletionNotFound, BillWorkflowMessages.BillCompletionNotFound);

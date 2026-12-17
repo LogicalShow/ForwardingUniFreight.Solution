@@ -18,7 +18,7 @@ namespace BillWorkflow.Common.Services
             this.customers = customers;
         }
 
-        public string ResolverKey { get { return "Customer"; } }
+        public string ResolverKey { get { return ResolverKeys.Customer; } }
 
         public ReferenceMatchResult Resolve(BillLookupRequirement requirement, BillContext context, int userId)
         {
@@ -35,11 +35,12 @@ namespace BillWorkflow.Common.Services
             };
         }
 
-        public ValidationIssue CreateNotAvailableIssue(BillLookupRequirement requirement)
+        public ValidationIssue CreateNotAvailableIssue(string fieldPath)
         {
             return new ValidationIssue
             {
-                Code = BillWorkflowCodes.CustomerNotAvailable, FieldPath = "Id",
+                Code = BillWorkflowCodes.CustomerNotAvailable,
+                FieldPath = fieldPath,
                 Message = BillWorkflowMessages.CustomerNotAvailable
             };
         }

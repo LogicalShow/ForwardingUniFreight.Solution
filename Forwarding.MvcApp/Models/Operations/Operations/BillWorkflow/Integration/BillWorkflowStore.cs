@@ -27,7 +27,6 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             this.adapter = adapter;
         }
 
-        // Every query is scoped to the site's current mode, including alias and owner rows.
         public StoredExtraction GetExtraction(Guid extractionId)
         {
             using (var connection = new SqlConnection(connectionString))
@@ -94,10 +93,12 @@ WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled';";
                             update.Transaction = transaction;
                             update.CommandText = @"
 UPDATE dbo.AIDocumentBills
-SET ReviewStatus = 1, ReferenceResolutionsJson = '[]', IssuesJson = @Issues,
+SET ReviewStatus = @InReview, ReferenceResolutionsJson = '[]', IssuesJson = @Issues,
     UpdatedBy = @UserId, UpdatedAt = @UpdatedAt
-WHERE ID = @BillReviewId AND AIDocumentExtractionID = @DocumentReviewId AND ReviewStatus = 0
+WHERE ID = @BillReviewId AND AIDocumentExtractionID = @DocumentReviewId AND ReviewStatus = @NotStarted
   AND EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled');";
+                            update.Parameters.Add("@NotStarted", SqlDbType.Int).Value = (int)BillReviewStatus.NotStarted;
+                            update.Parameters.Add("@InReview", SqlDbType.Int).Value = (int)BillReviewStatus.InReview;
                             update.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = bill.BillReviewId;
                             update.Parameters.Add("@DocumentReviewId", SqlDbType.UniqueIdentifier).Value = extractionId;
                             update.Parameters.Add("@Issues", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(GetInitialReviewIssues(bill));
@@ -179,17 +180,18 @@ WHERE b.ID = @BillReviewId;";
                 command.CommandText = @"
 SELECT d.EntityID, d.ReviewContextJson,
        (SELECT COUNT(*) FROM dbo.AIDocumentBills b
-        WHERE b.AIDocumentExtractionID = d.ID AND b.ReviewStatus >= 1) AS TotalCount
+        WHERE b.AIDocumentExtractionID = d.ID AND b.ReviewStatus >= @InReview) AS TotalCount
 FROM dbo.AIDocumentExtractions d
 WHERE d.ID = @DocumentReviewId;
 
 SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
-WHERE d.ID = @DocumentReviewId AND b.ReviewStatus >= 1
+WHERE d.ID = @DocumentReviewId AND b.ReviewStatus >= @InReview
 ORDER BY b.BillIndex
 OFFSET @Skip ROWS FETCH NEXT @PageSize ROWS ONLY;";
                 AddDocumentParameters(command, documentReviewId);
+                command.Parameters.Add("@InReview", SqlDbType.Int).Value = (int)BillReviewStatus.InReview;
                 command.Parameters.Add("@Skip", SqlDbType.BigInt).Value = ((long)page - 1) * pageSize;
                 command.Parameters.Add("@PageSize", SqlDbType.Int).Value = pageSize;
                 connection.Open();
@@ -263,8 +265,9 @@ SELECT b.ReferenceResolutionsJson
 FROM dbo.AIDocumentBills b WITH (UPDLOCK)
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
-  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.ExtractionStatus <> 'Cancelled';";
+  AND b.Version = @ExpectedVersion AND b.ReviewStatus = @InReview AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = update.BillReviewId;
+                command.Parameters.Add("@InReview", SqlDbType.Int).Value = (int)BillReviewStatus.InReview;
                 command.Parameters.Add("@ExpectedVersion", SqlDbType.Int).Value = expectedVersion;
                 var json = command.ExecuteScalar() as string;
                 if (json == null)
@@ -292,8 +295,9 @@ OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
-  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.ExtractionStatus <> 'Cancelled';";
+  AND b.Version = @ExpectedVersion AND b.ReviewStatus = @InReview AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = update.BillReviewId;
+                command.Parameters.Add("@InReview", SqlDbType.Int).Value = (int)BillReviewStatus.InReview;
                 command.Parameters.Add("@ExpectedVersion", SqlDbType.Int).Value = expectedVersion;
                 command.Parameters.Add("@UserId", SqlDbType.Int).Value = actingUserId;
                 command.Parameters.Add("@References", SqlDbType.NVarChar, -1).Value = JsonConvert.SerializeObject(references);
@@ -335,7 +339,7 @@ WHERE b.ID = @BillReviewId
                 command.Transaction = transaction;
                 command.CommandText = @"
 UPDATE b
-SET IssuesJson = '[]', ReviewStatus = 2, ReferencesConfirmedBy = @UserId, ReferencesConfirmedAt = @UpdatedAt,
+SET IssuesJson = '[]', ReviewStatus = @ReferencesConfirmed, ReferencesConfirmedBy = @UserId, ReferencesConfirmedAt = @UpdatedAt,
     UpdatedBy = @UserId, UpdatedAt = @UpdatedAt, Version = b.Version + 1
 OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
        inserted.ID AS BillReviewId, inserted.BillIndex, inserted.Version, inserted.ReviewStatus,
@@ -345,8 +349,10 @@ OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
-  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.ExtractionStatus <> 'Cancelled';";
+  AND b.Version = @ExpectedVersion AND b.ReviewStatus = @InReview AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = confirmation.BillReviewId;
+                command.Parameters.Add("@ReferencesConfirmed", SqlDbType.Int).Value = (int)BillReviewStatus.ReferencesConfirmed;
+                command.Parameters.Add("@InReview", SqlDbType.Int).Value = (int)BillReviewStatus.InReview;
                 command.Parameters.Add("@ExpectedVersion", SqlDbType.Int).Value = expectedVersion;
                 command.Parameters.Add("@UserId", SqlDbType.Int).Value = actingUserId;
                 command.Parameters.Add("@UpdatedAt", SqlDbType.DateTime2).Value = DateTime.Now;
@@ -359,7 +365,7 @@ WHERE b.ID = @BillReviewId
         private static void RememberCustomerAliases(SqlConnection connection, SqlTransaction transaction,
             BillReviewState confirmed, int actingUserId)
         {
-            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == "Customer" &&
+            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == ResolverKeys.Customer &&
                 ReferenceSearchRules.HasSearchValue(result.SearchValue))
                 .OrderBy(result => ReferenceAliasRules.Normalize(result.SearchValue), StringComparer.Ordinal);
             foreach (var resolution in resolutions)
@@ -412,7 +418,7 @@ VALUES (@CustomerID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @Creat
             BillReviewState confirmed, int actingUserId)
         {
             // Both roles share PortAliases. Take locks in a consistent order across bill confirmations.
-            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == "Port" &&
+            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == ResolverKeys.Port &&
                 ReferenceSearchRules.HasSearchValue(result.SearchValue))
                 .OrderBy(result => ReferenceAliasRules.Normalize(result.SearchValue), StringComparer.Ordinal);
             foreach (var resolution in resolutions)
@@ -464,7 +470,7 @@ VALUES (@PortID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @CreatedAt
         private static void RememberContainerTypeAliases(SqlConnection connection, SqlTransaction transaction,
             BillReviewState confirmed, int actingUserId)
         {
-            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == "ContainerType" &&
+            var resolutions = confirmed.ReferenceResolutions.Where(result => result.ResolverKey == ResolverKeys.ContainerType &&
                 ReferenceSearchRules.HasSearchValue(result.SearchValue) && ContainerTypeGrouping.HasTypeValue(result.SearchValue))
                 .OrderBy(result => ReferenceAliasRules.Normalize(result.SearchValue), StringComparer.Ordinal);
             foreach (var resolution in resolutions)

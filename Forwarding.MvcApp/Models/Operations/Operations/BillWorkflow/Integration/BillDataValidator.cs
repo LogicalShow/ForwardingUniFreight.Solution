@@ -30,8 +30,9 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 
         private static void ValidateBillFields(BillOfLading bill, List<ValidationIssue> issues)
         {
-            ValidateText(bill.BillOfLadingNumber, "BillOfLadingNumber", 50, true, issues);
-            ValidateText(bill.BookingNumber, "BookingNumber", 200, false, issues);
+            ValidateText(bill.BillOfLadingNumber, "BillOfLadingNumber", 50, issues,
+                BillWorkflowMessages.BillOfLadingNumberRequired);
+            ValidateText(bill.BookingNumber, "BookingNumber", 200, issues);
             ValidateAmount(bill.TotalGrossWeightKg, "TotalGrossWeightKg", issues);
             if (bill.DateOfIssue.HasValue &&
                 (bill.DateOfIssue.Value < SqlDateTime.MinValue.Value || bill.DateOfIssue.Value > SqlDateTime.MaxValue.Value))
@@ -65,8 +66,9 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
                 return;
             }
 
-            ValidateText(container.ContainerNo, field + ".ContainerNo", 50, true, issues);
-            ValidateText(container.SealNo, field + ".SealNo", 15, false, issues);
+            ValidateText(container.ContainerNo, field + ".ContainerNo", 50, issues,
+                BillWorkflowMessages.ContainerNumberRequired);
+            ValidateText(container.SealNo, field + ".SealNo", 15, issues);
             if (!string.IsNullOrWhiteSpace(container.ContainerNo) && !numbers.Add(container.ContainerNo.Trim()))
                 AddIssue(issues, BillWorkflowCodes.DuplicateBillContainer, field + ".ContainerNo",
                     BillWorkflowMessages.DuplicateBillContainer);
@@ -91,14 +93,13 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
                     BillWorkflowMessages.BillWritePackagesOutOfRange);
         }
 
-        private static void ValidateText(string value, string field, int maximumLength, bool required,
-            List<ValidationIssue> issues)
+        private static void ValidateText(string value, string field, int maximumLength,
+            List<ValidationIssue> issues, string requiredMessage = null)
         {
             if (string.IsNullOrWhiteSpace(value))
             {
-                if (required)
-                    AddIssue(issues, BillWorkflowCodes.BillWriteFieldRequired, field,
-                        BillWorkflowMessages.BillWriteFieldRequired);
+                if (requiredMessage != null)
+                    AddIssue(issues, BillWorkflowCodes.BillWriteFieldRequired, field, requiredMessage);
                 return;
             }
             if (value.Trim().Length > maximumLength)

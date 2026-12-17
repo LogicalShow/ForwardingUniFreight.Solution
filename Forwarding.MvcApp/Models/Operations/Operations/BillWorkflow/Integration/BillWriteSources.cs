@@ -22,7 +22,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         public PortRecord PortOfDischarge { get; set; }
 
         // Key = position in the stored bill's Containers list. Value = master-data ContainerTypeID.
-        // Master containers belong to Master.MasterOperationID; the future writer creates house links.
+        // The master owns each container. The writer links it to the house operation.
         public IReadOnlyDictionary<int, int> ContainerTypeIds { get; set; }
     }
 }

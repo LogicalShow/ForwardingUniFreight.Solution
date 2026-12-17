@@ -11,10 +11,10 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         {
             var requirements = new List<BillLookupRequirement>
             {
-                CreateCustomerRequirement("Shipper", "ShipperName", bill.ShipperName),
-                CreateCustomerRequirement("Consignee", "ConsigneeName", bill.ConsigneeName),
-                CreatePortRequirement("PortOfLoading", "loading port", bill.PortOfLoading),
-                CreatePortRequirement("PortOfDischarge", "discharge port", bill.PortOfDischarge)
+                CreateCustomerRequirement(ReferenceRoles.Shipper, nameof(BillOfLading.ShipperName), bill.ShipperName),
+                CreateCustomerRequirement(ReferenceRoles.Consignee, nameof(BillOfLading.ConsigneeName), bill.ConsigneeName),
+                CreatePortRequirement(ReferenceRoles.PortOfLoading, bill.PortOfLoading),
+                CreatePortRequirement(ReferenceRoles.PortOfDischarge, bill.PortOfDischarge)
             };
             var containerStep = ContainerTypeGrouping.CreateStep(bill.Containers);
             if (containerStep != null)
@@ -23,33 +23,33 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             return requirements;
         }
 
-        private static BillLookupRequirement CreateCustomerRequirement(string party, string field, string value)
-        {
-            return new BillLookupRequirement
-            {
-                StepKey = party,
-                LookupKey = party,
-                Role = party,
-                ResolverKey = "Customer",
-                DisplayName = party.ToLowerInvariant(),
-                SourceParty = party,
-                Source = new BillLookupSource(field),
-                SearchValue = value == null ? null : value.Trim(),
-                IsRequired = true
-            };
-        }
-
-        private static BillLookupRequirement CreatePortRequirement(string role, string displayName, string value)
+        private static BillLookupRequirement CreateCustomerRequirement(string role, string fieldPath, string searchValue)
         {
             return new BillLookupRequirement
             {
                 StepKey = role,
                 LookupKey = role,
                 Role = role,
-                ResolverKey = "Port",
-                DisplayName = displayName,
+                ResolverKey = ResolverKeys.Customer,
+                DisplayName = ReferenceRoles.GetDisplayName(role),
+                SourceParty = role,
+                Source = new BillLookupSource(fieldPath),
+                SearchValue = searchValue?.Trim(),
+                IsRequired = true
+            };
+        }
+
+        private static BillLookupRequirement CreatePortRequirement(string role, string searchValue)
+        {
+            return new BillLookupRequirement
+            {
+                StepKey = role,
+                LookupKey = role,
+                Role = role,
+                ResolverKey = ResolverKeys.Port,
+                DisplayName = ReferenceRoles.GetDisplayName(role),
                 Source = new BillLookupSource(role),
-                SearchValue = value == null ? null : value.Trim(),
+                SearchValue = searchValue?.Trim(),
                 IsRequired = true
             };
         }
@@ -58,11 +58,11 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
         {
             return new BillLookupRequirement
             {
-                StepKey = "ContainerTypes",
+                StepKey = ContainerTypeLookup.StepKey,
                 LookupKey = lookup.LookupKey,
                 Role = lookup.Role,
-                ResolverKey = "ContainerType",
-                DisplayName = "container type",
+                ResolverKey = ResolverKeys.ContainerType,
+                DisplayName = ReferenceRoles.GetDisplayName(lookup.Role),
                 Source = lookup.Source,
                 SearchValue = lookup.SearchValue,
                 IsRequired = true

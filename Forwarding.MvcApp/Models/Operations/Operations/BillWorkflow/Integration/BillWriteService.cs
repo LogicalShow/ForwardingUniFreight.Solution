@@ -9,19 +9,19 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
     public class BillWriteService
     {
         private readonly int userId;
-        private readonly DocumentReviewService reviews;
-        private readonly BillWritePreparationService preparation;
-        private readonly BillWriteStore store;
+        private readonly DocumentReviewService reviewService;
+        private readonly BillWritePreparationService preparationService;
+        private readonly BillWriteStore writeStore;
 
-        public BillWriteService(int userId, DocumentReviewService reviews,
-            BillWritePreparationService preparation, BillWriteStore store)
+        public BillWriteService(int userId, DocumentReviewService reviewService,
+            BillWritePreparationService preparationService, BillWriteStore writeStore)
         {
-            if (reviews == null || preparation == null || store == null)
+            if (reviewService == null || preparationService == null || writeStore == null)
                 throw new ArgumentNullException(BillWorkflowMessages.ServiceDependenciesRequired);
             this.userId = userId;
-            this.reviews = reviews;
-            this.preparation = preparation;
-            this.store = store;
+            this.reviewService = reviewService;
+            this.preparationService = preparationService;
+            this.writeStore = writeStore;
         }
 
         public BillCompletionResult CompleteBill(Guid billReviewId, int expectedVersion)
@@ -31,12 +31,12 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
                     BillWorkflowCodes.InvalidBillCompletionRequest, BillWorkflowMessages.InvalidBillCompletionRequest);
 
             // Authorize reads/retries through the same operation visibility rules as review.
-            var review = reviews.GetBillReview(billReviewId);
+            var review = reviewService.GetBillReview(billReviewId);
             if (review.ReviewStatus == BillReviewStatus.Completed)
-                return store.GetCompletionResult(billReviewId);
+                return writeStore.GetCompletionResult(billReviewId);
 
-            var writeSet = preparation.Prepare(billReviewId, expectedVersion);
-            return store.Insert(writeSet, userId);
+            var writeSet = preparationService.Prepare(billReviewId, expectedVersion);
+            return writeStore.Insert(writeSet, userId);
         }
     }
 }

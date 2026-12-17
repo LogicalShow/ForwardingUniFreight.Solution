@@ -14,7 +14,6 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 {
     public class PortDirectory : IPortDirectory
     {
-        public const int CandidateSearchLimit = 200;
         private readonly string connectionString;
 
         public PortDirectory(string connectionString)
@@ -45,13 +44,14 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
  SELECT PortID FROM dbo.PortAliases
  WHERE IsActive = 1 AND AliasHash = @AliasHash AND NormalizedAlias = @NormalizedAlias
 )
-SELECT TOP (4) p.ID, p.Code, p.Name, p.LocalName, p.CountryID, a.Alias AS MatchedAlias
+SELECT TOP (@ExactMatchLimit) p.ID, p.Code, p.Name, p.LocalName, p.CountryID, a.Alias AS MatchedAlias
 FROM MatchingPorts m JOIN dbo.Ports p ON p.ID = m.ID
 OUTER APPLY (SELECT TOP (1) pa.Alias FROM dbo.PortAliases pa
  WHERE pa.PortID = p.ID AND pa.IsActive = 1 AND pa.AliasHash = @AliasHash
    AND pa.NormalizedAlias = @NormalizedAlias ORDER BY pa.ID) a
 WHERE " + eligibility + " ORDER BY p.ID;";
                     command.Parameters.Add("@Value", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = value.Trim();
+                    command.Parameters.Add("@ExactMatchLimit", SqlDbType.Int).Value = ReferenceSearchRules.ExactMatchLimit;
                     var normalizedAlias = ReferenceAliasRules.Normalize(value);
                     command.Parameters.Add("@NormalizedAlias", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = normalizedAlias;
                     command.Parameters.Add("@AliasHash", SqlDbType.Binary, 32).Value = ReferenceAliasRules.GetHash(normalizedAlias);
@@ -64,7 +64,7 @@ WHERE " + eligibility + " ORDER BY p.ID;";
         {
             ReferenceSearchRules.ValidateSearch(value, 1, 1);
             var words = PortResolver.GetSearchWords(value).Where(word => word.Length >= 3)
-                .OrderByDescending(word => word.Length).Take(4).ToList();
+                .OrderByDescending(word => word.Length).Take(ReferenceSearchRules.MaximumSearchWords).ToList();
             if (words.Count == 0) return new PortSearchResult();
             var fragments = words.SelectMany(word => Enumerable.Range(0, word.Length - 2)
                 .Select(index => word.Substring(index, 3))).Distinct().ToList();
@@ -84,11 +84,12 @@ WHERE " + eligibility + " ORDER BY p.ID;";
                         eligibility + " AND (" + string.Join(" OR ", conditions) + ") ORDER BY (" +
                         string.Join(" + ", wordScores) + ") DESC, (" +
                         string.Join(" + ", conditions.Select(condition => "CASE WHEN " + condition + " THEN 1 ELSE 0 END")) + ") DESC, p.ID;";
-                    command.Parameters.Add("@Limit", SqlDbType.Int).Value = CandidateSearchLimit + 1;
+                    command.Parameters.Add("@Limit", SqlDbType.Int).Value = ReferenceSearchRules.CandidateSearchLimit + 1;
                     var records = ReadPorts(command);
                     return new PortSearchResult
                     {
-                        Ports = records.Take(CandidateSearchLimit).ToList(), IsLimited = records.Count > CandidateSearchLimit
+                        Ports = records.Take(ReferenceSearchRules.CandidateSearchLimit).ToList(),
+                        IsLimited = records.Count > ReferenceSearchRules.CandidateSearchLimit
                     };
                 }
             }
@@ -176,9 +177,9 @@ WHERE o.ID = @MasterID AND u.ID = @UserID AND ISNULL(u.IsInactive, 0) = 0;";
                 transportType = Convert.ToInt32(value, CultureInfo.InvariantCulture);
             }
             var filter = "p.IsPort = 1 AND p.IsInactive = 0 AND ";
-            if (transportType == 1) return filter + "p.IsOcean = 1";
-            if (transportType == 2) return filter + "p.IsAir = 1";
-            if (transportType == 3) return filter + "p.IsInland = 1";
+            if (transportType == OperationCodes.OceanTransport) return filter + "p.IsOcean = 1";
+            if (transportType == OperationCodes.AirTransport) return filter + "p.IsAir = 1";
+            if (transportType == OperationCodes.InlandTransport) return filter + "p.IsInland = 1";
             throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                 BillWorkflowCodes.UnsupportedTransportType, BillWorkflowMessages.UnsupportedTransportType);
         }

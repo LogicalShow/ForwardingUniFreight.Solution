@@ -14,7 +14,6 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 {
     public class CustomerDirectory : ICustomerDirectory
     {
-        public const int CandidateSearchLimit = 200;
         private readonly string connectionString;
 
         public CustomerDirectory(string connectionString)
@@ -33,7 +32,6 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
                 var scope = LoadSearchScope(connection, context, actingUserId);
                 using (var command = connection.CreateCommand())
                 {
-                    // Four rows are sufficient to detect ambiguity and offer three suggestions.
                     // The predicate searches the complete eligible scope, independent of the fuzzy limit.
                     command.CommandText = @"WITH MatchingCustomers AS
 (
@@ -44,7 +42,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
     SELECT CustomerID FROM dbo.CustomerAliases
     WHERE IsActive = 1 AND AliasHash = @AliasHash AND NormalizedAlias = @NormalizedAlias
 )
-SELECT TOP (4) c.ID, c.Name, c.LocalName, a.Alias AS MatchedAlias
+SELECT TOP (@ExactMatchLimit) c.ID, c.Name, c.LocalName, a.Alias AS MatchedAlias
 FROM MatchingCustomers m JOIN dbo.Customers c ON c.ID = m.ID
 OUTER APPLY (SELECT TOP (1) ca.Alias FROM dbo.CustomerAliases ca
     WHERE ca.CustomerID = c.ID AND ca.IsActive = 1 AND ca.AliasHash = @AliasHash
@@ -54,6 +52,7 @@ WHERE " +
  ORDER BY c.ID;";
                     command.Parameters.Add("@Name", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength)
                         .Value = name.Trim(' ');
+                    command.Parameters.Add("@ExactMatchLimit", SqlDbType.Int).Value = ReferenceSearchRules.ExactMatchLimit;
                     var normalizedAlias = ReferenceAliasRules.Normalize(name);
                     command.Parameters.Add("@NormalizedAlias", SqlDbType.NVarChar, ReferenceSearchRules.MaximumSearchTextLength).Value = normalizedAlias;
                     command.Parameters.Add("@AliasHash", SqlDbType.Binary, 32).Value = ReferenceAliasRules.GetHash(normalizedAlias);
@@ -66,7 +65,7 @@ WHERE " +
             BillContext context, int actingUserId)
         {
             var words = CustomerResolver.GetSearchWords(name).Where(word => word.Length >= 2)
-                .OrderByDescending(word => word.Length).Take(4).ToList();
+                .OrderByDescending(word => word.Length).Take(ReferenceSearchRules.MaximumSearchWords).ToList();
             var fragments = GetSearchFragments(words);
             if (fragments.Count == 0) return new CustomerSearchResult();
             using (var connection = new SqlConnection(connectionString))
@@ -96,12 +95,12 @@ WHERE " +
                         eligibility + " AND (" + string.Join(" OR ", conditions) + ") ORDER BY (" +
                         string.Join(" + ", wordScores) + ") DESC, (" +
                         string.Join(" + ", preliminaryScores) + ") DESC, c.ID;";
-                    command.Parameters.Add("@Limit", SqlDbType.Int).Value = CandidateSearchLimit + 1;
+                    command.Parameters.Add("@Limit", SqlDbType.Int).Value = ReferenceSearchRules.CandidateSearchLimit + 1;
                     var records = ReadCustomers(command);
                     return new CustomerSearchResult
                     {
-                        Customers = records.Take(CandidateSearchLimit).ToList(),
-                        IsLimited = records.Count > CandidateSearchLimit
+                        Customers = records.Take(ReferenceSearchRules.CandidateSearchLimit).ToList(),
+                        IsLimited = records.Count > ReferenceSearchRules.CandidateSearchLimit
                     };
                 }
             }
@@ -216,11 +215,11 @@ WHERE u.ID = @UserID AND ISNULL(u.IsInactive, 0) = 0 AND o.ID = @MasterID;";
 
         private string BuildEligibilityFilter(SqlCommand command, CustomerSearchScope scope, string sourceParty)
         {
-            if (sourceParty != "Consignee" && sourceParty != "Shipper")
+            if (!ReferenceRoles.IsCustomerParty(sourceParty))
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.UnsupportedCustomerLookup, BillWorkflowMessages.UnsupportedCustomerLookup);
             var filter = "ISNULL(c.IsInactive, 0) = 0 AND ISNULL(c.IsDeleted, 0) = 0 AND " +
-                (sourceParty == "Consignee" ? "c.IsConsignee = 1" : "c.IsShipper = 1");
+                (sourceParty == ReferenceRoles.Consignee ? "c.IsConsignee = 1" : "c.IsShipper = 1");
             // Match the customer selectors used by the Operations screen.
             if (scope.HideOthersRecords && scope.IsSalesman)
             {

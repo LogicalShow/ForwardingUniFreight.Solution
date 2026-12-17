@@ -99,14 +99,14 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
-                // Operations management uses FormID 29 and these visibility rules.
                 command.CommandText = @"
 SELECT TOP (1) f.HideOthersRecords, f.IsUsersShareRecords, f.RoleID, f.CanAdd
 FROM dbo.vwUserForms f
 JOIN dbo.Users u ON u.ID = f.UserID
-WHERE f.UserID = @UserID AND f.FormID = 29 AND f.CanView = 1
+WHERE f.UserID = @UserID AND f.FormID = @FormID AND f.CanView = 1
   AND ISNULL(f.IsInactive, 0) = 0 AND ISNULL(u.IsInactive, 0) = 0;";
                 command.Parameters.Add("@UserID", SqlDbType.Int).Value = actingUserId;
+                command.Parameters.Add("@FormID", SqlDbType.Int).Value = OperationCodes.OperationsFormId;
                 using (var reader = command.ExecuteReader())
                 {
                     if (!reader.Read())
@@ -132,15 +132,13 @@ WHERE f.UserID = @UserID AND f.FormID = 29 AND f.CanView = 1
             using (var command = connection.CreateCommand())
             {
                 command.Transaction = transaction;
-                // The enforced VesselID foreign key guarantees existence; join for its display name.
                 command.CommandText = @"
 SELECT o.ID, o.MasterOperationID, o.BLType, o.DirectionType, o.ModificationDate,
-       NULLIF(o.VesselID, 0) AS VesselID, v.Name AS VesselName,
+       NULLIF(o.VesselID, 0) AS VesselID,
        o.TransportType, o.ShipmentType, o.BranchID, o.SalesmanID, o.OperationManID,
        o.CurrencyID, o.AgentID, o.ShippingLineID, o.OperationStageID,
        o.DirectionIconName, o.DirectionIconStyle, o.TransportIconName, o.TransportIconStyle
 FROM dbo.Operations o" + (transaction == null ? "" : " WITH (UPDLOCK, HOLDLOCK)") + @"
-LEFT JOIN dbo.Vessels v ON v.ID = o.VesselID
 LEFT JOIN dbo.Users creator ON creator.ID = o.CreatorUserID
 LEFT JOIN dbo.Users salesman ON salesman.ID = o.SalesmanID
 LEFT JOIN dbo.Users operatorUser ON operatorUser.ID = o.OperationManID
@@ -187,7 +185,6 @@ WHERE o.ID = @MasterID";
                         TransportIconName = reader["TransportIconName"] as string,
                         TransportIconStyle = reader["TransportIconStyle"] as string,
                         VesselID = ReadNullableInt(reader, "VesselID"),
-                        VesselName = reader["VesselName"] as string,
                         ModifiedTicks = reader["ModificationDate"] == DBNull.Value ? 0 :
                             Convert.ToDateTime(reader["ModificationDate"], CultureInfo.InvariantCulture).Ticks
                     };
@@ -198,10 +195,10 @@ WHERE o.ID = @MasterID";
         private void ValidateMasterOperation(MasterOperationRecord operation)
         {
             if ((operation.ParentOperationID.HasValue && operation.ParentOperationID.Value != 0) ||
-                operation.BLType != 3)
+                operation.BLType != OperationCodes.MasterBLType)
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.MasterOperationRequired, BillWorkflowMessages.MasterOperationRequired);
-            if (operation.DirectionType != 1 && operation.DirectionType != 2)
+            if (!OperationCodes.IsSupportedDirection(operation.DirectionType))
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.UnsupportedDirection, BillWorkflowMessages.UnsupportedDirection);
         }
@@ -217,9 +214,7 @@ WHERE o.ID = @MasterID";
             return new BillContext
             {
                 ParentReference = operation.Id.ToString(CultureInfo.InvariantCulture),
-                Direction = operation.DirectionType == 1 ? "Import" : "Export",
-                VesselID = operation.VesselID,
-                VesselName = operation.VesselName,
+                Direction = OperationCodes.GetDirectionName(operation.DirectionType),
                 // Protect inherited IDs even when another legacy writer changes VesselID
                 // without changing ModificationDate. Reopening review refreshes this stamp.
                 Version = string.Format(CultureInfo.InvariantCulture,
@@ -257,7 +252,6 @@ WHERE o.ID = @MasterID";
             public string TransportIconStyle { get; set; }
             public long ModifiedTicks { get; set; }
             public int? VesselID { get; set; }
-            public string VesselName { get; set; }
         }
     }
 }

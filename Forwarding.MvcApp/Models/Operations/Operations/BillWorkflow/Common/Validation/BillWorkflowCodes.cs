@@ -15,7 +15,6 @@ namespace BillWorkflow.Common.Validation
         public const string BillReviewNotFound = "BILL_REVIEW_NOT_FOUND";
         public const string BillReviewNotReady = "BILL_REVIEW_NOT_READY";
         public const string BillReviewVersionChanged = "BILL_REVIEW_VERSION_CHANGED";
-        public const string BillWriteSourcesNotReady = "BILL_WRITE_SOURCES_NOT_READY";
         public const string BillWriteTransportNotSupported = "BILL_WRITE_TRANSPORT_NOT_SUPPORTED";
         public const string BillWriteValidationFailed = "BILL_WRITE_VALIDATION_FAILED";
         public const string InvalidBillCompletionRequest = "INVALID_BILL_COMPLETION_REQUEST";
@@ -79,7 +78,6 @@ namespace BillWorkflow.Common.Validation
         public const string ReferenceSearchValueMissing = "REFERENCE_SEARCH_VALUE_MISSING";
         public const string RequiredReferencesNotConfirmed = "REQUIRED_REFERENCES_NOT_CONFIRMED";
         public const string SavedReferenceNotAvailable = "SAVED_REFERENCE_NOT_AVAILABLE";
-        public const string UnsupportedReferenceConfirmation = "UNSUPPORTED_REFERENCE_CONFIRMATION";
         public const string UnsupportedCustomerLookup = "UNSUPPORTED_CUSTOMER_LOOKUP";
         public const string UnsupportedDirection = "UNSUPPORTED_DIRECTION";
         public const string UserRequired = "USER_REQUIRED";

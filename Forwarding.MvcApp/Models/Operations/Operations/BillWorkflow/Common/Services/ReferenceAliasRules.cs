@@ -5,6 +5,11 @@ namespace BillWorkflow.Common.Services
 {
     public static class ReferenceAliasRules
     {
+        public static bool IsMatch(string value, string alias)
+        {
+            return !string.IsNullOrEmpty(alias) && Normalize(value) == Normalize(alias);
+        }
+
         public static string Normalize(string value)
         {
             var result = new StringBuilder();

@@ -11,8 +11,6 @@ namespace BillWorkflow.Common.Services
 {
     public class CustomerResolver : IReferenceResolver
     {
-        public const decimal MinimumSuggestionScore = 75m;
-        private const int MaximumSuggestions = 3;
         private const decimal MinimumWordSimilarity = 80m;
         private static readonly HashSet<string> GenericCompanyWords = new HashSet<string>
         {
@@ -31,8 +29,8 @@ namespace BillWorkflow.Common.Services
         {
             if (requirement == null || context == null)
                 throw new ArgumentNullException(BillWorkflowMessages.LookupInputsRequired);
-            if (requirement.ResolverKey != "Customer" ||
-                (requirement.SourceParty != "Shipper" && requirement.SourceParty != "Consignee"))
+            if (requirement.ResolverKey != ResolverKeys.Customer ||
+                !ReferenceRoles.IsCustomerParty(requirement.SourceParty))
                 throw new DocumentReviewException(DocumentReviewFailure.InvalidInput,
                     BillWorkflowCodes.UnsupportedCustomerLookup, BillWorkflowMessages.UnsupportedCustomerLookup);
 
@@ -78,19 +76,14 @@ namespace BillWorkflow.Common.Services
             // Short words stay exact so distinctive names are not discarded by loose comparisons.
             if (word.Length < 6) return false;
             return GenericCompanyWords.Any(generic => generic.Length >= 7 &&
-                Math.Abs(word.Length - generic.Length) <= 1 && LevenshteinDistance(word, generic) <= 1);
+                Math.Abs(word.Length - generic.Length) <= 1 && ReferenceMatching.LevenshteinDistance(word, generic) <= 1);
         }
 
         private bool IsStrictExact(string name, CustomerRecord customer)
         {
             // Case and outer ASCII spaces only. Punctuation, accents and company words remain significant.
-            return IsStrictExact(name, customer.Name) || IsStrictExact(name, customer.LocalName) || IsAliasMatch(name, customer);
-        }
-
-        private bool IsAliasMatch(string name, CustomerRecord customer)
-        {
-            return !string.IsNullOrEmpty(customer.MatchedAlias) &&
-                ReferenceAliasRules.Normalize(name) == ReferenceAliasRules.Normalize(customer.MatchedAlias);
+            return IsStrictExact(name, customer.Name) || IsStrictExact(name, customer.LocalName) ||
+                ReferenceAliasRules.IsMatch(name, customer.MatchedAlias);
         }
 
         private bool IsStrictExact(string left, string right)
@@ -101,23 +94,17 @@ namespace BillWorkflow.Common.Services
         private List<ReferenceCandidate> RankCandidates(string name, IEnumerable<CustomerRecord> records,
             bool applyMinimumScore)
         {
-            return records
+            var candidates = records
                 .GroupBy(customer => customer.Id)
-                .Select(group => CreateCandidate(name, group.First()))
-                .Where(candidate =>
-                    !applyMinimumScore ||
-                    candidate.Score >= MinimumSuggestionScore)
-                .OrderByDescending(candidate => candidate.Score)
-                .ThenBy(candidate => candidate.Id)
-                .Take(MaximumSuggestions)
-                .ToList();
+                .Select(group => CreateCandidate(name, group.First()));
+            return ReferenceMatching.GetTopCandidates(candidates, applyMinimumScore);
         }
 
         private ReferenceCandidate CreateCandidate(string name, CustomerRecord customer)
         {
             var nameScore = CalculateSimilarity(name, customer.Name);
             var localScore = CalculateSimilarity(name, customer.LocalName);
-            var aliasMatch = IsAliasMatch(name, customer);
+            var aliasMatch = ReferenceAliasRules.IsMatch(name, customer.MatchedAlias);
             string matchedField;
             if (IsStrictExact(name, customer.Name)) matchedField = "Name";
             else if (IsStrictExact(name, customer.LocalName)) matchedField = "LocalName";
@@ -144,12 +131,12 @@ namespace BillWorkflow.Common.Services
             var secondWords = GetSearchWords(second);
             if (firstWords.Count == 0 || secondWords.Count == 0) return 0;
 
-            var meaningfulNameScore = CalculateEditSimilarity(string.Join(" ", firstWords), string.Join(" ", secondWords));
+            var meaningfulNameScore = CalculateRoundedEditSimilarity(string.Join(" ", firstWords), string.Join(" ", secondWords));
             var wordScore = CalculateWordSimilarity(firstWords, secondWords);
             var meaningfulScore = Math.Max(meaningfulNameScore, wordScore);
             // Shared company words must not rescue a weak match between the meaningful parts.
-            if (meaningfulScore < MinimumSuggestionScore) return meaningfulScore;
-            return Math.Max(meaningfulScore, CalculateEditSimilarity(first, second));
+            if (meaningfulScore < ReferenceMatching.MinimumSuggestionScore) return meaningfulScore;
+            return Math.Max(meaningfulScore, CalculateRoundedEditSimilarity(first, second));
         }
 
         private decimal CalculateWordSimilarity(List<string> first, List<string> second)
@@ -169,7 +156,7 @@ namespace BillWorkflow.Common.Services
                     decimal score = 0;
                     if (word == other) score = 100;
                     else if (word.Length >= 4 && other.Length >= 4)
-                        score = CalculateEditSimilarity(word, other);
+                        score = CalculateRoundedEditSimilarity(word, other);
                     if (score >= MinimumWordSimilarity && score > bestScore)
                     {
                         bestScore = score;
@@ -184,10 +171,9 @@ namespace BillWorkflow.Common.Services
             return Math.Round(total / shorter.Count * (0.9m + 0.1m * coverage), 2);
         }
 
-        private decimal CalculateEditSimilarity(string first, string second)
+        private static decimal CalculateRoundedEditSimilarity(string first, string second)
         {
-            var distance = LevenshteinDistance(first, second);
-            return Math.Round(100m * (1m - (decimal)distance / Math.Max(first.Length, second.Length)), 2);
+            return Math.Round(ReferenceMatching.CalculateEditSimilarity(first, second), 2);
         }
 
         private static string NormalizeForSuggestions(string value)
@@ -199,25 +185,6 @@ namespace BillWorkflow.Common.Services
                 else if (result.Length > 0 && result[result.Length - 1] != ' ') result.Append(' ');
             }
             return result.ToString().TrimEnd();
-        }
-
-        private static int LevenshteinDistance(string first, string second)
-        {
-            var previous = Enumerable.Range(0, second.Length + 1).ToArray();
-            var current = new int[second.Length + 1];
-            for (var row = 1; row <= first.Length; row++)
-            {
-                current[0] = row;
-                for (var column = 1; column <= second.Length; column++)
-                {
-                    var substitution = previous[column - 1] + (first[row - 1] == second[column - 1] ? 0 : 1);
-                    current[column] = Math.Min(Math.Min(previous[column] + 1, current[column - 1] + 1), substitution);
-                }
-                var swap = previous;
-                previous = current;
-                current = swap;
-            }
-            return previous[second.Length];
         }
     }
 }

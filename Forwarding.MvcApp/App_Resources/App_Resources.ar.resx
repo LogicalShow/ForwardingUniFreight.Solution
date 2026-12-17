@@ -6765,12 +6765,6 @@
   <data name="DocAi_AIUsage" xml:space="preserve">
     <value>استخدام الذكاء الاصطناعي</value>
   </data>
-  <data name="DocAi_Demo" xml:space="preserve">
-    <value>تجريبي</value>
-  </data>
-  <data name="DocAi_DemoTooltip" xml:space="preserve">
-    <value>قيم تجريبية: لا يتم استدعاء خدمة الذكاء الاصطناعي</value>
-  </data>
   <data name="DocAi_ExtractTooltip" xml:space="preserve">
     <value>قراءة بيانات بوليصة الشحن من مستند</value>
   </data>

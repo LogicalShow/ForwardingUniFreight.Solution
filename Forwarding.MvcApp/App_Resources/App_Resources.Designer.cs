@@ -5951,24 +5951,6 @@ namespace Forwarding.MvcApp.App_Resources {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to DEMO.
-        /// </summary>
-        public static string DocAi_Demo {
-            get {
-                return ResourceManager.GetString("DocAi_Demo", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to Sample values: the DocAi service is not called.
-        /// </summary>
-        public static string DocAi_DemoTooltip {
-            get {
-                return ResourceManager.GetString("DocAi_DemoTooltip", resourceCulture);
-            }
-        }
-        
-        /// <summary>
         ///   Looks up a localized string similar to Read the B/L data from a document.
         /// </summary>
         public static string DocAi_ExtractTooltip {

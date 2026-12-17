@@ -52,7 +52,7 @@ namespace Forwarding.MvcApp.DocAi
     public static class AiDocumentsStore
     {
         // All remote bindings take the same transaction-owned job/run application lock (no HTTP inside it).
-        // A global unique run index is invalid: different entities/modes may legitimately share a run.
+        // A global unique run index is invalid: different entities may legitimately share a run.
         private const string BindRunSql = @"
 SET XACT_ABORT ON;
 BEGIN TRANSACTION;
@@ -69,7 +69,7 @@ END;
 SELECT TOP (1) @owner = d.ID
 FROM dbo.AIDocumentExtractions d JOIN dbo.AIDocumentExtractions source ON source.ID = @localId
 WHERE d.RemoteJobId = @remoteJobId AND d.RemoteRunNo = @runNo
-  AND d.IsDemo = source.IsDemo AND d.SupersededByExtractionID IS NULL
+  AND d.SupersededByExtractionID IS NULL
   AND d.ExtractionStatus <> 'Cancelled'
   AND (d.EntityName = source.EntityName OR (d.EntityName IS NULL AND source.EntityName IS NULL))
   AND (d.EntityID = source.EntityID OR (d.EntityID IS NULL AND source.EntityID IS NULL))
@@ -111,39 +111,6 @@ COMMIT TRANSACTION;";
         private static string ConnectionString =>
             ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
 
-        // Reuses the same file, requested type, line and business record while its row remains eligible.
-        public static Guid? FindSame(
-            byte[] fileSha256,
-            string documentTypeCode,
-            string shippingLineCode,
-            string entityName,
-            long? entityId,
-            bool isDemo)
-        {
-            const string sql = @"
-SELECT TOP (1) ID, ExtractionStatus, RemoteJobId, RemoteRunNo
-FROM dbo.AIDocumentExtractions
-WHERE FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode
-  AND (RequestedShippingLineCode = @shippingLineCode OR (RequestedShippingLineCode IS NULL AND @shippingLineCode IS NULL))
-  AND (EntityName = @entityName OR (EntityName IS NULL AND @entityName IS NULL))
-  AND (EntityID   = @entityId   OR (EntityID   IS NULL AND @entityId   IS NULL))
-  AND ((@isDemo = 1 AND ExtractionStatus NOT IN ('Failed', 'Cancelled') AND ResultPurgedAt IS NULL)
-       OR (@isDemo = 0 AND ExtractionStatus IN ('Pending', 'Submitted')))
-  AND SupersededByExtractionID IS NULL AND IsDemo = @isDemo
-ORDER BY CreatedAt DESC, ID DESC;";
-            return Execute(sql, command =>
-            {
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
-                Add(command, "@fileSha256", SqlDbType.Binary, fileSha256, 32);
-                Add(command, "@documentTypeCode", SqlDbType.VarChar, documentTypeCode, 20);
-                Add(command, "@shippingLineCode", SqlDbType.VarChar, shippingLineCode, 20);
-                Add(command, "@entityName", SqlDbType.VarChar, entityName, 50);
-                Add(command, "@entityId", SqlDbType.BigInt, entityId);
-                object value = command.ExecuteScalar();
-                return value == null || value == DBNull.Value ? (Guid?)null : (Guid)value;
-            });
-        }
-
         // Writes the intent before the POST so the webhook can always find it by clientRequestId.
         public static void Insert(
             Guid localId,
@@ -155,8 +122,7 @@ ORDER BY CreatedAt DESC, ID DESC;";
             string storedFileName,
             string originalFileName,
             byte[] fileSha256,
-            int? userId,
-            bool isDemo)
+            int? userId)
         {
             const string sql = @"
 SET XACT_ABORT ON;
@@ -174,7 +140,7 @@ END;
 -- Text predicates stay below: omitting names avoids binary applock/collation equality mismatches.
 -- NULL entity ID has its own marker; the fixed-length file hash cannot contain delimiters.
 SET @lockResource = N'DocAi:file:' + CONVERT(nvarchar(64), @fileSha256, 2) + N':'
-    + COALESCE(CONVERT(nvarchar(20), @entityId), N'null') + N':' + CONVERT(nvarchar(1), @isDemo);
+    + COALESCE(CONVERT(nvarchar(20), @entityId), N'null');
 EXEC @lockResult = sys.sp_getapplock @Resource = @lockResource,
     @LockOwner = 'Transaction', @LockMode = 'Exclusive', @LockTimeout = 10000;
 IF @lockResult < 0
@@ -184,26 +150,26 @@ BEGIN
 END;
 IF EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @localId)
    AND NOT EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WHERE ID = @localId
-       AND FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode AND IsDemo = @isDemo
+       AND FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode
        AND Reprocess = @reprocess
        AND (RequestedShippingLineCode = @shippingLineCode OR (RequestedShippingLineCode IS NULL AND @shippingLineCode IS NULL))
        AND (EntityName = @entityName OR (EntityName IS NULL AND @entityName IS NULL))
        AND (EntityID = @entityId OR (EntityID IS NULL AND @entityId IS NULL)))
     THROW 50002, 'Upload intent does not match the original request.', 1;
 
-IF @isDemo = 0 AND @reprocess = 0
+IF @reprocess = 0
     SELECT TOP (1) @inflight = ID FROM dbo.AIDocumentExtractions
     WHERE FileSha256 = @fileSha256 AND RequestedDocumentTypeCode = @documentTypeCode
       AND (RequestedShippingLineCode = @shippingLineCode OR (RequestedShippingLineCode IS NULL AND @shippingLineCode IS NULL))
       AND (EntityName = @entityName OR (EntityName IS NULL AND @entityName IS NULL))
       AND (EntityID = @entityId OR (EntityID IS NULL AND @entityId IS NULL))
-      AND IsDemo = 0 AND ExtractionStatus IN ('Pending', 'Submitted') AND SupersededByExtractionID IS NULL
+      AND ExtractionStatus IN ('Pending', 'Submitted') AND SupersededByExtractionID IS NULL
     ORDER BY CreatedAt DESC, ID DESC;
 IF NOT EXISTS (SELECT 1 FROM dbo.AIDocumentExtractions WITH (UPDLOCK, HOLDLOCK) WHERE ID = @localId)
 INSERT dbo.AIDocumentExtractions (ID, RequestedDocumentTypeCode, RequestedShippingLineCode, Reprocess, EntityName, EntityID,
-                        StoredFileName, OriginalFileName, FileSha256, CreatedByUserID, IsDemo, ResolvedDocumentTypeCode, ResultType)
+                        StoredFileName, OriginalFileName, FileSha256, CreatedByUserID, ResolvedDocumentTypeCode, ResultType)
 VALUES (@localId, @documentTypeCode, @shippingLineCode, @reprocess, @entityName, @entityId,
-        @storedFileName, @originalFileName, @fileSha256, @userId, @isDemo, NULL, NULL);
+        @storedFileName, @originalFileName, @fileSha256, @userId, NULL, NULL);
 IF @inflight IS NOT NULL AND @inflight <> @localId
     UPDATE dbo.AIDocumentExtractions SET SupersededByExtractionID = @inflight, ExtractionStatus = 'Failed',
         ErrorCode = 'DUPLICATE', CompletedAt = GETDATE()
@@ -211,7 +177,6 @@ IF @inflight IS NOT NULL AND @inflight <> @localId
 COMMIT TRANSACTION;";
             Execute(sql, command =>
             {
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 Add(command, "@localId", SqlDbType.UniqueIdentifier, localId);
                 Add(command, "@documentTypeCode", SqlDbType.VarChar, documentTypeCode, 20);
                 Add(command, "@shippingLineCode", SqlDbType.VarChar, shippingLineCode, 20);
@@ -226,42 +191,41 @@ COMMIT TRANSACTION;";
             });
         }
 
-        public static Guid ResolveLocalId(Guid localId, bool isDemo)
+        public static Guid ResolveLocalId(Guid localId)
         {
             const string sql = "SELECT COALESCE(SupersededByExtractionID, ID) FROM dbo.AIDocumentExtractions "
-                + "WHERE ID = @localId AND IsDemo = @isDemo;";
+                + "WHERE ID = @localId;";
             return Execute(sql, command =>
             {
                 Add(command, "@localId", SqlDbType.UniqueIdentifier, localId);
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 object id = command.ExecuteScalar();
                 return id == null || id == DBNull.Value ? localId : (Guid)id;
             });
         }
 
         // Claims one row for Read, refresh or SendPending; returns the requested type rather than its resolution.
-        public static ClaimedRow Claim(Guid localId, bool isDemo)
+        public static ClaimedRow Claim(Guid localId)
         {
-            return ClaimRow(localId, isDemo);
+            return ClaimRow(localId);
         }
 
         // Claims one due row immediately before the recurring job handles it.
-        public static ClaimedRow ClaimNextDue(bool isDemo)
+        public static ClaimedRow ClaimNextDue()
         {
-            return ClaimRow(null, isDemo, DocAiSettings.RemotePolling);
+            return ClaimRow(null, DocAiSettings.RemotePolling);
         }
 
-        public static ClaimedRow ClaimNextPendingDue(bool isDemo)
+        public static ClaimedRow ClaimNextPendingDue()
         {
-            return ClaimRow(null, isDemo, false);
+            return ClaimRow(null, false);
         }
 
-        public static ClaimedRow ClaimPending(Guid localId, bool isDemo)
+        public static ClaimedRow ClaimPending(Guid localId)
         {
-            return ClaimRow(localId, isDemo, false);
+            return ClaimRow(localId, false);
         }
 
-        private static ClaimedRow ClaimRow(Guid? localId, bool isDemo, bool remotePolling = true)
+        private static ClaimedRow ClaimRow(Guid? localId, bool remotePolling = true)
         {
             const string sql = @"
 DECLARE @claimToken uniqueidentifier = NEWID();
@@ -270,7 +234,7 @@ SET LastCheckedAt = GETDATE(), ClaimToken = @claimToken
 OUTPUT inserted.ID, inserted.ExtractionStatus, inserted.RemoteJobId, inserted.RemoteRunNo, inserted.ClaimToken,
        inserted.StoredFileName, inserted.RequestedDocumentTypeCode, inserted.RequestedShippingLineCode, inserted.Reprocess,
        inserted.OriginalFileName
-WHERE (@localId IS NULL OR ID = @localId) AND IsDemo = @isDemo
+WHERE (@localId IS NULL OR ID = @localId)
   AND (   (ExtractionStatus = 'Pending' AND (NextSubmitAt IS NULL OR NextSubmitAt <= GETDATE()))
        OR (@remotePolling = 1 AND ExtractionStatus = 'Submitted'
            AND (LastCheckedAt IS NULL OR LastCheckedAt <= DATEADD(second, -5, GETDATE()))
@@ -279,7 +243,6 @@ WHERE (@localId IS NULL OR ID = @localId) AND IsDemo = @isDemo
        OR ClaimToken IS NULL);";
             return Execute(sql, command =>
             {
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 Add(command, "@remotePolling", SqlDbType.Bit, remotePolling);
                 Add(command, "@batchSize", SqlDbType.Int, 1);
                 Add(command, "@localId", SqlDbType.UniqueIdentifier, localId);
@@ -387,8 +350,7 @@ WHERE ID = @localId AND ExtractionStatus = 'Pending' AND ClaimToken = @claimToke
             string status,
             string body,
             string errorCode,
-            string errorMessage,
-            bool isDemo)
+            string errorMessage)
         {
             string resolvedType;
             string resultType;
@@ -422,7 +384,7 @@ SET ExtractionStatus       = CASE WHEN @status = 'Completed' THEN 'Completed' EL
     CompletedAt  = GETDATE(),
     ClaimToken   = NULL
 OUTPUT inserted.ID INTO @updated
-WHERE ExtractionStatus IN ('Pending', 'Submitted') AND IsDemo = @isDemo AND SupersededByExtractionID IS NULL
+WHERE ExtractionStatus IN ('Pending', 'Submitted') AND SupersededByExtractionID IS NULL
   AND (   (RemoteJobId = @remoteJobId AND RemoteRunNo = @runNo)
        OR (ID = @localId AND RemoteRunNo IS NULL));
 DECLARE @outcomeCount int = @@ROWCOUNT;
@@ -436,7 +398,6 @@ SELECT @bindingCount + @outcomeCount;";
                 AddBills(command, bills);
                 Add(command, "@billsStatus", SqlDbType.VarChar, billsStatus, 12);
                 Add(command, "@billsExpectedCount", SqlDbType.Int, billsStatus == "Ready" ? (int?)bills.Length : null);
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 Add(command, "@localId", SqlDbType.UniqueIdentifier, clientRequestId);
                 Add(command, "@runReason", SqlDbType.VarChar, Cut(Json.Str(envelope, "runReason"), 20), 20);
                 var changes = Json.Obj(envelope, "changes");
@@ -478,8 +439,7 @@ SELECT @bindingCount + @outcomeCount;";
                 status,
                 webhookBody,
                 Json.Str(error, "code"),
-                Json.Str(error, "message"),
-                false);
+                Json.Str(error, "message"));
         }
 
         // Releases a claim without changing the document when a refresh finds the run still in progress.
@@ -495,13 +455,13 @@ SELECT @bindingCount + @outcomeCount;";
             });
         }
 
-        // The operation/type/mode scope matches the dialog's Status lookup; never follows an alias here.
-        public static bool Cancel(Guid localId, string entityName, long entityId, bool isDemo)
+        // The operation/type scope matches the dialog's Status lookup; never follows an alias here.
+        public static bool Cancel(Guid localId, string entityName, long entityId)
         {
             const string sql = @"
 UPDATE dbo.AIDocumentExtractions
 SET ExtractionStatus = 'Cancelled', ErrorCode = 'CANCELLED', CompletedAt = GETDATE(), NextSubmitAt = NULL
-WHERE ID = @localId AND EntityName = @entityName AND EntityID = @entityId AND IsDemo = @isDemo
+WHERE ID = @localId AND EntityName = @entityName AND EntityID = @entityId
   AND RequestedDocumentTypeCode IN ('BL', 'AUTO') AND SupersededByExtractionID IS NULL
   AND ExtractionStatus IN ('Pending', 'Submitted');";
             return Execute(sql, command =>
@@ -509,7 +469,6 @@ WHERE ID = @localId AND EntityName = @entityName AND EntityID = @entityId AND Is
                 Add(command, "@localId", SqlDbType.UniqueIdentifier, localId);
                 Add(command, "@entityName", SqlDbType.VarChar, entityName, 50);
                 Add(command, "@entityId", SqlDbType.BigInt, entityId);
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 return command.ExecuteNonQuery() == 1;
             });
         }
@@ -520,7 +479,6 @@ WHERE ID = @localId AND EntityName = @entityName AND EntityID = @entityId AND Is
             long entityId,
             string documentTypeCode,
             Guid? localId,
-            bool isDemo,
             bool allDialogTypes = false)
         {
             const string sql = @"
@@ -531,11 +489,11 @@ INSERT @document
 SELECT TOP (1) ID
 FROM dbo.AIDocumentExtractions WITH (HOLDLOCK)
 WHERE EntityName = @entityName AND EntityID = @entityId
-  AND SupersededByExtractionID IS NULL AND IsDemo = @isDemo
+  AND SupersededByExtractionID IS NULL
   AND ((@allDialogTypes = 1 AND RequestedDocumentTypeCode IN ('BL', 'AUTO')) OR (@allDialogTypes = 0 AND RequestedDocumentTypeCode = @documentTypeCode))
   AND (@localId IS NULL OR ID = @localId OR ID =
       (SELECT SupersededByExtractionID FROM dbo.AIDocumentExtractions WITH (HOLDLOCK) WHERE ID = @localId
-       AND EntityName = @entityName AND EntityID = @entityId AND IsDemo = @isDemo))
+       AND EntityName = @entityName AND EntityID = @entityId))
 ORDER BY CreatedAt DESC, ID DESC;
 SELECT TOP (1) ID, ExtractionStatus, OriginalFileName, PageCount, ErrorCode, ErrorMessage, ResultJson, NextSubmitAt,
        SubmitAttempts, CreatedAt, CompletedAt, ResolvedDocumentTypeCode, ResultType,
@@ -543,7 +501,7 @@ SELECT TOP (1) ID, ExtractionStatus, OriginalFileName, PageCount, ErrorCode, Err
        CASE WHEN ID = @localId THEN RunReason END AS RunReason,
        COALESCE((SELECT source.ChangesJson FROM dbo.AIDocumentExtractions source
            WHERE source.ID = @localId AND source.SupersededByExtractionID = dbo.AIDocumentExtractions.ID
-             AND source.IsDemo = @isDemo AND source.EntityName = @entityName AND source.EntityID = @entityId),
+             AND source.EntityName = @entityName AND source.EntityID = @entityId),
            CASE WHEN ID = @localId THEN ChangesJson END) AS ChangesJson, BillsStatus, BillsExpectedCount
 FROM dbo.AIDocumentExtractions WITH (HOLDLOCK)
 WHERE ID IN (SELECT ID FROM @document);
@@ -552,7 +510,6 @@ FROM dbo.AIDocumentBills b JOIN @document d ON d.ID = b.AIDocumentExtractionID O
 COMMIT TRANSACTION;";
             return Execute(sql, command =>
             {
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 Add(command, "@entityName", SqlDbType.VarChar, entityName, 50);
                 Add(command, "@entityId", SqlDbType.BigInt, entityId);
                 Add(command, "@documentTypeCode", SqlDbType.VarChar, documentTypeCode, 20);
@@ -587,7 +544,7 @@ COMMIT TRANSACTION;";
         }
 
         // Company-wide: AIDocumentExtractions has no branch scope. Users.Name is the existing display name.
-        public static object[] Recent(bool isDemo)
+        public static object[] Recent()
         {
             const string sql = @"
 SELECT TOP (20) d.OriginalFileName, d.PageCount, u.Name AS CreatorName, d.CreatedAt, d.ExtractionStatus,
@@ -595,21 +552,19 @@ SELECT TOP (20) d.OriginalFileName, d.PageCount, u.Name AS CreatorName, d.Create
        o.ExtractionStatus AS OwnerStatus, o.PageCount AS OwnerPageCount,
        CAST(CASE WHEN d.SupersededByExtractionID IS NULL AND d.RemoteJobId IS NOT NULL AND EXISTS (
             SELECT 1 FROM dbo.AIDocumentExtractions e
-            WHERE e.RemoteJobId = d.RemoteJobId AND e.RemoteRunNo = d.RemoteRunNo AND e.IsDemo = d.IsDemo
+            WHERE e.RemoteJobId = d.RemoteJobId AND e.RemoteRunNo = d.RemoteRunNo
               AND e.ID <> d.ID AND e.SupersededByExtractionID IS NULL AND e.ExtractionStatus <> 'Cancelled'
               AND (e.CreatedAt < d.CreatedAt OR (e.CreatedAt = d.CreatedAt AND e.ID < d.ID)))
             THEN 1 ELSE 0 END AS bit) AS IsShared
 FROM dbo.AIDocumentExtractions d LEFT JOIN dbo.Users u ON u.ID = d.CreatedByUserID
 LEFT JOIN dbo.AIDocumentExtractions o ON o.ID = d.SupersededByExtractionID
     AND d.ExtractionStatus = 'Failed' AND d.ErrorCode = 'DUPLICATE'
-    AND o.IsDemo = d.IsDemo AND o.SupersededByExtractionID IS NULL
+    AND o.SupersededByExtractionID IS NULL
     AND (o.EntityName = d.EntityName OR (o.EntityName IS NULL AND d.EntityName IS NULL))
     AND (o.EntityID = d.EntityID OR (o.EntityID IS NULL AND d.EntityID IS NULL))
-WHERE d.IsDemo = @isDemo
 ORDER BY d.CreatedAt DESC, d.ID DESC;";
             return Execute(sql, command =>
             {
-                Add(command, "@isDemo", SqlDbType.Bit, isDemo);
                 var rows = new List<object>();
                 using (var reader = command.ExecuteReader())
                 {

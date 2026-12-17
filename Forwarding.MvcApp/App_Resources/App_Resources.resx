@@ -8392,12 +8392,6 @@
   <data name="DocAi_AIUsage" xml:space="preserve">
     <value>AI Usage</value>
   </data>
-  <data name="DocAi_Demo" xml:space="preserve">
-    <value>DEMO</value>
-  </data>
-  <data name="DocAi_DemoTooltip" xml:space="preserve">
-    <value>Sample values: the DocAi service is not called</value>
-  </data>
   <data name="DocAi_ExtractTooltip" xml:space="preserve">
     <value>Read the B/L data from a document</value>
   </data>

@@ -28,7 +28,7 @@ function DocAiReview_HouseAdded() {
 function DocAiReview_Element(doc) {
     var root = DocAiExtract_Node("div", null, "docai-review");
     var data = doc.details || {}, bills = [];
-    var state = { choices: {}, containerChoices: {}, foldedBill: null }, busy = false, screen = 0;
+    var state = { choices: {}, containerChoices: {}, expandedBill: null }, busy = false, screen = 0;
     var generation = DocAiExtract_Generation;
     var node = DocAiExtract_Node;
 
@@ -76,7 +76,7 @@ function DocAiReview_Element(doc) {
     function name(option) { return option ? option.Name || option.LocalName || String(option.Id) : "\u2014"; }
     function loadList(notice, danger) {
         request("GetDocumentReview", { AIDocumentExtractionID: doc.localId }, function (summary) {
-            state.choices = {}; state.containerChoices = {}; state.foldedBill = null;
+            state.choices = {}; state.containerChoices = {}; state.expandedBill = null;
             bills = (summary.BillReviews || []).map(function (b) {
                 return { id: b.BillReviewId, billIndex: b.BillIndex, version: b.Version, status: b.ReviewStatus,
                     blNumber: b.BillOfLadingNumber, shipperName: b.ShipperName, consigneeName: b.ConsigneeName,
@@ -292,9 +292,9 @@ function DocAiReview_Element(doc) {
         }
     }
 
-    // Makes the "Bill of Lading Details" bar open and close the cards below it (open by default): adds
+    // Makes the "Bill of Lading Details" bar open and close the cards below it (collapsed by default): adds
     // "Show details" / "Hide details" with a chevron after the BL number and date. The choice is kept
-    // from step to step for the same bill (state.foldedBill). Returns the element that holds the cards.
+    // from step to step for the same bill (state.expandedBill). Returns the element that holds the cards.
     // Styles: .docai-review-fold in _ExtractWithAiModal.cshtml.
     function foldable(parent, strip, title, index) {
         var content = node("div"), toggle = node("button", null, "docai-review-fold-toggle"), hint = node("span", null, "btn btn-default btn-sm docai-review-fold-hint");
@@ -304,7 +304,7 @@ function DocAiReview_Element(doc) {
         while (title.firstChild) toggle.appendChild(title.firstChild);
         title.appendChild(toggle); title.parentNode.appendChild(hint);
         function show() {
-            var open = state.foldedBill !== index;
+            var open = state.expandedBill === index;
             content.className = open ? "" : "hide";
             hint.textContent = open ? "Hide details" : "Show details";
             hint.appendChild(node("i", null, "fa " + (open ? "fa-angle-up" : "fa-angle-down")));
@@ -313,7 +313,7 @@ function DocAiReview_Element(doc) {
         strip.className += " docai-review-fold";
         strip.onclick = function (e) {   // the whole strip, the button included
             if (!toggle.contains(e.target) && String(window.getSelection())) return;   // selecting the BL number to copy it
-            state.foldedBill = state.foldedBill === index ? null : index; show();
+            state.expandedBill = state.expandedBill === index ? null : index; show();
         };
         show(); parent.appendChild(content);
         return content;

@@ -165,12 +165,14 @@ function DocAiReview_Element(doc) {
         var box = node("div", null, className || "col-sm-6"), mark = changed ? null : lowMark(info);
         var field = changed ? node("div", null, "docai-review-changed") : box;
         var caption = node("div", label, "text-muted text-sm docai-review-label"); if (mark) caption.appendChild(mark);
-        if (changed) caption.appendChild(node("span", "Passed", "label label-info"));
+        if (changed) caption.appendChild(node("span", "Passed", "badge docai-review-passed"));
         field.appendChild(caption);
         field.appendChild(node("p", plain(text) == "" ? "—" : text, "font-bold docai-review-value"));
         if (changed) box.appendChild(field);
         parent.appendChild(box); return box;
     }
+    // The service sends a date as "2027-08-03T00:00:00": shown without the empty time.
+    function dateText(text) { return plain(text).replace(/T00:00:00(\.0+)?Z?$/, ""); }
     function plain(text) { return text == null ? "" : String(text).trim(); }
     // "Back to all (n)": from any screen of a bill back to the file's list. Saved steps are kept (the bill is In Progress there).
     function footer(buttons) {
@@ -194,8 +196,18 @@ function DocAiReview_Element(doc) {
         }
         return state.choices[key];
     }
-    function howText(how) {
-        return how == "found" ? "Matched automatically" : how == "suggested" ? "Closest match" : "Selected from all";
+    // An automatic match says how the service found it (ResolutionMethod): the record's own name or code, or a name
+    // saved for the record on an earlier bill (alias).
+    function matchText(method) {
+        return method == "AutomaticAliasMatch" || method == 2 ? "Matched using saved alias"
+            : method == "AutomaticExactMatch" || method == 1 ? "Exact match" : null;
+    }
+    function howText(how, method) {
+        return how == "found" ? matchText(method) || "Matched automatically" : how == "suggested" ? "Closest match" : "Selected from all";
+    }
+    // Its colour on Review: a saved alias differs from an exact match.
+    function howLabel(how, method) {
+        return "label " + (how == "found" ? (method == "AutomaticAliasMatch" || method == 2 ? "label-primary" : "label-success") : how == "suggested" ? "label-info" : "label-warning");
     }
 
     // ---- phase 1: the bills ----------------------------------------------------------------------------------
@@ -279,20 +291,22 @@ function DocAiReview_Element(doc) {
         }
     }
 
-    // Makes the "Bill of Lading Details" strip open and close the cards below it (open by default). The choice is kept
+    // Makes the "Bill of Lading Details" bar open and close the cards below it (open by default): adds
+    // "Show details" / "Hide details" with a chevron after the BL number and date. The choice is kept
     // from step to step for the same bill (state.foldedBill). Returns the element that holds the cards.
     // Styles: .docai-review-fold in _ExtractWithAiModal.cshtml.
     function foldable(parent, strip, title, index) {
-        var content = node("div"), toggle = node("button", null, "docai-review-fold-toggle"), icon = node("i");
+        var content = node("div"), toggle = node("button", null, "docai-review-fold-toggle"), hint = node("span", null, "docai-review-fold-hint");
         content.id = "divDocAiReview-billDetails";
         toggle.type = "button"; toggle.setAttribute("aria-controls", content.id);
-        icon.setAttribute("aria-hidden", "true"); toggle.appendChild(icon);
+        hint.setAttribute("aria-hidden", "true");   // the button's aria-expanded says it to screen readers
         while (title.firstChild) toggle.appendChild(title.firstChild);
-        title.appendChild(toggle);
+        title.appendChild(toggle); title.parentNode.appendChild(hint);
         function show() {
             var open = state.foldedBill !== index;
             content.className = open ? "" : "hide";
-            icon.className = "fa fa-fw " + (open ? "fa-angle-down" : "fa-angle-right");
+            hint.textContent = open ? "Hide details" : "Show details";
+            hint.appendChild(node("i", null, "fa " + (open ? "fa-angle-up" : "fa-angle-down")));
             toggle.setAttribute("aria-expanded", String(open));
         }
         strip.className += " docai-review-fold";
@@ -312,12 +326,12 @@ function DocAiReview_Element(doc) {
         resolved = resolved || {};
         function shown(key) { return resolved[key] != null ? resolved[key] : b[key]; }
         function original(key) { return resolved[key] != null ? b[key] : undefined; }
-        var strip = node("section", null, "panel panel-default"), body = node("div", null, "panel-body clearfix");
-        var title = node("h4", null, "pull-left m-t-sm");
+        var strip = node("section", null, "panel panel-default docai-review-bar"), body = node("div", null, "panel-body clearfix");
+        var title = node("h4");
         title.appendChild(node("i", null, "fa fa-file-text-o")); title.appendChild(document.createTextNode(" Bill of Lading Details"));
         body.appendChild(title);
-        var ids = node("div", null, "pull-right row docai-review-ids");
-        value(ids, "BL number", b.blNumber, "col-xs-7", info.blNumber); value(ids, "Date of issue", b.issueDate, "col-xs-5", info.issueDate);
+        var ids = node("div", null, "docai-review-ids");
+        value(ids, "BL number", b.blNumber, "docai-review-id", info.blNumber); value(ids, "Date of issue", dateText(b.issueDate), "docai-review-id", info.issueDate);
         body.appendChild(ids); strip.appendChild(body); parent.appendChild(strip);
         if (foldIndex != null) parent = foldable(parent, strip, title, foldIndex);
 
@@ -356,21 +370,23 @@ function DocAiReview_Element(doc) {
         ["#", "Container number", "Seal number", "Type", "Packages", "Gross weight (kgs)", "Measurement"].forEach(function (h) { var th = node("th", h); th.setAttribute("scope", "col"); tr.appendChild(th); });
         head.appendChild(tr); table.appendChild(head);
         var body2 = node("tbody"); table.appendChild(body2);
+        var typesChanged = false;
         containers.forEach(function (c, i) {
             var r = node("tr"); r.appendChild(node("td", i + 1));
             ["containerNumber", "sealNumber", "containerType", "packages", "grossWeightKg", "measurementCbm"].forEach(function (key) {
-                // Phase 3: the container type chosen in Step 5, marked Passed when it differs from the B/L text.
+                // Phase 3: the container type chosen in Step 5. When one differs from the B/L text, Passed shows once, beside the count.
                 var text = c[key], chosen = key == "containerType" && resolved.containerTypes ? resolved.containerTypes[i] : null;
                 var changed = chosen != null && plainType(chosen) != plainType(c[key]);
                 if (chosen != null) text = chosen;
                 var mark = changed ? null : lowMark((c.fieldInfo || {})[key]);
                 var td = node("td", text == null ? "\u2014" : text, key == "containerNumber" ? "font-bold" : null);
-                if (changed) td.appendChild(node("span", "Passed", "label label-info m-l-xs"));
+                if (changed) typesChanged = true;
                 if (mark) td.appendChild(mark);
                 r.appendChild(td);
             });
             body2.appendChild(r);
         });
+        if (typesChanged) count.parentNode.appendChild(node("span", "Passed", "badge docai-review-passed"));
         wrap.appendChild(table); cBody.appendChild(wrap);
     }
 
@@ -544,19 +560,20 @@ function DocAiReview_Element(doc) {
     function portName(p) { if (p && p.Code && p.Name) p.Name = p.Name + " (" + p.Code + ")"; }
 
     // ---- matching steps --------------------------------------------------------------------------------------
-    // Step trail in the panel heading: done steps carry a check, the current one is bold, the next ones are lighter.
-    // Styles: .docai-review-trail in _ExtractWithAiModal.cshtml.
-    function trail(current, b) {
-        var span = node("span", null, "pull-right text-muted text-sm font-normal docai-review-trail");
+    // Stepper in the panel heading, beside the title: numbered circles joined by a line, each label under its circle.
+    // Done steps are filled with a check, the current one is ringed. Styles: .docai-review-stepper in _ExtractWithAiModal.cshtml.
+    function stepper(current, b) {
+        var list = node("ol", null, "list-unstyled docai-review-stepper");
         DocAiReview_Steps.map(function (s) { return s.title; }).concat(hasContainers(b) ? ["Container Type", "Review"] : ["Review"]).forEach(function (t, i) {
-            if (i) { var sep = node("i", null, "fa fa-angle-right docai-review-trail-sep"); sep.setAttribute("aria-hidden", "true"); span.appendChild(sep); }
-            var item = node(i == current ? "strong" : "span", null, "docai-review-trail-step" + (i < current ? " is-done" : i == current ? " is-current" : ""));
-            if (i < current) { var check = node("i", null, "fa fa-check"); check.setAttribute("aria-hidden", "true"); item.appendChild(check); }
+            var item = node("li", null, i < current ? "is-done" : i == current ? "is-current" : null);
+            var circle = node("span", i < current ? null : i + 1, "docai-review-stepper-circle"); circle.setAttribute("aria-hidden", "true");
+            if (i < current) circle.appendChild(node("i", null, "fa fa-check"));
             if (i == current) item.setAttribute("aria-current", "step");
-            item.appendChild(document.createTextNode(t));
-            span.appendChild(item);
+            item.appendChild(circle);
+            item.appendChild(node("span", t, "docai-review-stepper-label"));
+            list.appendChild(item);
         });
-        return span;
+        return list;
     }
 
     function searchAll(parent, index, s, picked, onChange) {
@@ -639,7 +656,8 @@ function DocAiReview_Element(doc) {
         var extracted = m.searchValue || (s.source ? bill[s.source] : null);
         function refresh() { if (continueButton) continueButton.disabled = !current.value && !finished(bill); }   // confirmed: always move on
 
-        var body = panel(root, (m.mode == "found" ? s.short : "Match " + s.title) + " · Step " + (n + 1) + " of " + stepCount(bill), trail(n, bill));
+        var body = panel(root, (m.mode == "found" ? s.short : "Match " + s.title) + " · Step " + (n + 1) + " of " + stepCount(bill), stepper(n, bill));
+        body.parentNode.firstChild.className += " docai-review-stepper-heading";
         // The value read from the B/L stands on its own, above the match result: larger and bold, selected whole with
         // one click (user-select: all) to copy. Styles: .docai-review-source in _ExtractWithAiModal.cshtml.
         var source = node("div", null, "docai-review-source clearfix");
@@ -654,7 +672,10 @@ function DocAiReview_Element(doc) {
             // Compact: the check icon on the left, the title and the matched record beside it.
             var icon = node("i", null, "fa fa-check-circle pull-left docai-review-found-icon"), text = node("div", null, "docai-review-found-text");
             icon.setAttribute("aria-hidden", "true"); found.appendChild(icon);
-            text.appendChild(node("div", s.short + " found", "docai-review-found-title"));
+            var foundTitle = node("div", s.short + " found", "docai-review-found-title"), foundHow = matchText(m.method);
+            // How it was matched, as a badge beside the title (none for a confirmed bill's own choice).
+            if (foundHow) foundTitle.appendChild(node("span", foundHow, "docai-review-found-how"));
+            text.appendChild(foundTitle);
             text.appendChild(node("div", name(m.match), "docai-review-found-name"));
             found.appendChild(text);
             body.appendChild(found);
@@ -819,7 +840,12 @@ function DocAiReview_Element(doc) {
             count.appendChild(numbers);
         }
         r.appendChild(count);
-        if (current.found || readOnly) cell.appendChild(node("span", name(current.value), "font-bold"));
+        if (current.found || readOnly) {   // found automatically: the check and how it was matched, like the other steps' found card
+            var foundHow = current.how == "found" ? matchText(containerMatch(bills[index], g).method || current.method) : null;
+            if (foundHow) { var check = node("i", null, "fa fa-check-circle docai-review-type-check"); check.setAttribute("aria-hidden", "true"); cell.appendChild(check); }
+            cell.appendChild(node("span", name(current.value), "font-bold"));
+            if (foundHow) cell.appendChild(node("span", foundHow, "docai-review-found-how"));
+        }
         else {
             var candidates = containerMatch(bills[index], g).candidates, choice = node("div", null, "docai-review-type-choice"), searchRadio = null;
             // "Search all types" works like Search all on Shipper and the ports: a select2 box (type at least 2
@@ -897,7 +923,8 @@ function DocAiReview_Element(doc) {
         function refresh() { if (continueButton) continueButton.disabled = !readOnly && choices.some(function (c) { return !c.value; }); }
 
         var title = groups.length > 1 ? "Container Types" : "Container Type";
-        var body = panel(root, (allFound || readOnly ? title : "Match " + title) + " \u00b7 Step " + (n + 1) + " of " + stepCount(b), trail(n, b));
+        var body = panel(root, (allFound || readOnly ? title : "Match " + title) + " \u00b7 Step " + (n + 1) + " of " + stepCount(b), stepper(n, b));
+        body.parentNode.firstChild.className += " docai-review-stepper-heading";
         if (!allFound && !readOnly) body.appendChild(node("p", "Types matched exactly are filled in. For the others, choose a suggested match or search all types.", "text-muted"));
         var table = node("table", null, "table text-sm m-b-none docai-review-types"), head = node("thead"), tr = node("tr");
         ["Read from B/L", "Containers", "Container type"].forEach(function (h) { var th = node("th", h); th.setAttribute("scope", "col"); tr.appendChild(th); });
@@ -922,7 +949,8 @@ function DocAiReview_Element(doc) {
         clear(); top(); dialogFooter(false); uploadArea(false);
         var b = bills[index];
         var confirmed = finished(b);   // Phase 2 done (Confirmed or Completed): read-only
-        var body = panel(root, "Review · BL " + b.blNumber, trail(stepCount(b), b));
+        var body = panel(root, "Review · BL " + b.blNumber, stepper(stepCount(b), b));
+        body.parentNode.firstChild.className += " docai-review-stepper-heading";
         var table = node("table", null, "table text-sm m-b-none"), head = node("thead"), tr = node("tr");
         ["", "From the B/L", "Selected", "How"].forEach(function (h) { tr.appendChild(node("th", h)); });
         head.appendChild(tr); table.appendChild(head);
@@ -932,7 +960,7 @@ function DocAiReview_Element(doc) {
             r.appendChild(node("td", s.title, "font-bold"));
             r.appendChild(node("td", m.searchValue || ((b.saved || {})[s.key] || {}).searchValue || (s.source ? b[s.source] : null) || "\u2014"));
             r.appendChild(node("td", name(c.value)));
-            var how = node("td"); if (c.value) how.appendChild(node("span", howText(c.how), c.how == "found" ? "label label-success" : c.how == "suggested" ? "label label-info" : "label label-warning"));
+            var how = node("td"); if (c.value) how.appendChild(node("span", howText(c.how, m.method || ((b.saved || {})[s.key] || {}).method), howLabel(c.how, m.method || ((b.saved || {})[s.key] || {}).method)));
             r.appendChild(how); tbody.appendChild(r);
         });
         // One row per container type read from the B/L (Step 5).
@@ -941,7 +969,7 @@ function DocAiReview_Element(doc) {
             r.appendChild(node("td", "Container type" + (all.length > 1 ? " " + (i + 1) : ""), "font-bold"));
             r.appendChild(node("td", (g.text || "\u2014") + " \u00b7 " + containersText(g.count)));
             r.appendChild(node("td", name(c.value)));
-            var how = node("td"); if (c.value) how.appendChild(node("span", howText(c.how), c.how == "found" ? "label label-success" : c.how == "suggested" ? "label label-info" : "label label-warning"));
+            var how = node("td"); if (c.value) how.appendChild(node("span", howText(c.how, containerMatch(b, g).method || c.method), howLabel(c.how, containerMatch(b, g).method || c.method)));
             r.appendChild(how); tbody.appendChild(r);
         });
         body.appendChild(table);

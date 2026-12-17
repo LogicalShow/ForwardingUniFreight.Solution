@@ -75,13 +75,23 @@
         #DocAiExtractModal .docai-info:focus, #DocAiExtractModal .docai-bill:focus { outline:2px solid #357ebd; }
         #DocAiExtractModal .docai-review-value { overflow-wrap:anywhere; }
         #DocAiExtractModal .docai-review-low { cursor:help; }
-        #DocAiExtractModal .docai-review-ids { margin:0; }
-        /* Matching steps: the Bill of Lading Details strip opens and closes the cards below it. */
+        /* Bill of Lading Details, the same white bar on every screen: title on the left; BL number and date on the right. */
+        #DocAiExtractModal .docai-review-bar { background:#fff; }
+        #DocAiExtractModal .docai-review-bar > .panel-body { display:flex; flex-wrap:wrap; align-items:center; min-height:62px; padding:10px 15px; line-height:18px; }   /* 64px with the borders */
+        #DocAiExtractModal .docai-review-bar h4 { margin:0 auto 0 0; font-size:13px; font-weight:bold; line-height:18px; }
+        #DocAiExtractModal .docai-review-bar h4 .fa { margin-right:4px; }
+        #DocAiExtractModal .docai-review-ids { display:flex; flex-wrap:wrap; }
+        #DocAiExtractModal .docai-review-id { display:flex; align-items:baseline; }
+        #DocAiExtractModal .docai-review-id + .docai-review-id { margin-left:16px; }
+        #DocAiExtractModal .docai-review-id > .docai-review-value { margin:0 0 0 6px; }
+        #DocAiExtractModal .docai-review-id > .docai-review-label { margin:0; }   /* level with the title */
+        /* Matching steps: the bar also opens and closes the cards below it (Show / Hide details on the right). */
         #DocAiExtractModal .docai-review-fold { cursor:pointer; }
-        #DocAiExtractModal .docai-review-fold:hover { background:#fafafa; }
+        #DocAiExtractModal .docai-review-fold:hover { background:#f5f9fc; }
         #DocAiExtractModal .docai-review-fold-toggle { padding:0; border:0; background:none; color:inherit; font:inherit; }
-        #DocAiExtractModal .docai-review-ids > div { width:auto; padding:0; }
-        #DocAiExtractModal .docai-review-ids > div + div { margin-left:16px; }
+        #DocAiExtractModal .docai-review-fold-hint { margin-left:16px; padding-left:16px; border-left:1px solid #ddd; color:#428bca; font-size:12px; white-space:nowrap; }
+        #DocAiExtractModal .docai-review-fold-hint > .fa { margin-left:6px; font-size:14px; }
+        #DocAiExtractModal .docai-review-fold:hover .docai-review-fold-hint { color:#2a6496; }
         #DocAiExtractModal .docai-review-footer { border-top:1px solid #eee; padding-top:10px; }
         /* Upload area (theme colours: #e8e8e8 borders, #f5f5f5 panels, #428bca primary). */
         #DocAiExtractModal .docai-dropzone { display:block; margin:0; padding:28px 16px; text-align:center; cursor:pointer; font-weight:normal;
@@ -118,12 +128,20 @@
         #DocAiExtractModal .docai-review-type-search .select2-container { text-align:left; }
         #DocAiExtractModal .docai-review-type-numbers { margin-top:2px; white-space:nowrap; }
         #DocAiExtractModal .docai-review-type-more { white-space:nowrap; cursor:help; border-bottom:1px dotted; }
-        /* Step trail in the panel heading: done = check + dark grey, current = bold primary blue, next = light grey; chevrons between steps. */
-        #DocAiExtractModal .docai-review-trail-step { white-space:nowrap; color:#979797; }
-        #DocAiExtractModal .docai-review-trail-step.is-done { color:#6f6f6f; }
-        #DocAiExtractModal .docai-review-trail-step.is-done .fa-check { margin-right:4px; color:#3c763d; font-size:11px; }
-        #DocAiExtractModal .docai-review-trail-step.is-current { color:#428bca; }
-        #DocAiExtractModal .docai-review-trail-sep { margin:0 8px; color:#d0d0d0; }
+        /* Stepper in the panel heading: done = filled blue circle with a check, current = blue ring, next = grey. The heading's
+           padding is reduced to keep it 55px high; on a narrow screen the stepper wraps under the title. */
+        #DocAiExtractModal .docai-review-stepper-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; padding-top:6px; padding-bottom:6px; }
+        #DocAiExtractModal .docai-review-stepper { display:flex; flex:0 1 588px; margin:0; font-weight:normal; text-align:center; }
+        #DocAiExtractModal .docai-review-stepper > li { position:relative; flex:1 1 0; min-width:0; }
+        #DocAiExtractModal .docai-review-stepper > li + li:before { content:""; position:absolute; top:11px; left:-50%; width:100%; height:2px; background:#d0d0d0; }
+        #DocAiExtractModal .docai-review-stepper > li.is-done:before, #DocAiExtractModal .docai-review-stepper > li.is-current:before { background:#428bca; }
+        #DocAiExtractModal .docai-review-stepper-circle { position:relative; z-index:1; display:flex; align-items:center; justify-content:center; width:24px; height:24px; margin:0 auto 4px; border:2px solid #d0d0d0; border-radius:50%;
+            background:#fff; color:#979797; font-size:12px; font-weight:bold; line-height:1; }
+        #DocAiExtractModal .docai-review-stepper-label { display:block; color:#979797; font-size:11px; line-height:14px; }
+        #DocAiExtractModal .is-done > .docai-review-stepper-circle { background:#428bca; border-color:#428bca; color:#fff; }
+        #DocAiExtractModal .is-done > .docai-review-stepper-label { color:#6f6f6f; }
+        #DocAiExtractModal .is-current > .docai-review-stepper-circle { border-color:#428bca; color:#428bca; box-shadow:0 0 0 2px #d9edf7; }
+        #DocAiExtractModal .is-current > .docai-review-stepper-label { color:#428bca; font-weight:bold; }
         /* Readability (WCAG AA 4.5:1). Muted text in this dialog: #6f6f6f is 5.0:1 on white and 4.6:1 on #f5f5f5
            (the theme's #979797 is 2.9:1 / 2.7:1). The found box uses Bootstrap's darker info blue #31708f (4.5:1 on
            #d9edf7; the theme's #3a87ad is 3.3:1) at the body size (the theme's .alert is 85%), with the matched record
@@ -133,6 +151,9 @@
         #DocAiExtractModal .docai-review-found-icon { margin:2px 10px 0 0; font-size:18px; line-height:1; }
         #DocAiExtractModal .docai-review-found-text { overflow:hidden; line-height:18px; }
         #DocAiExtractModal .docai-review-found-title { font-size:13px; font-weight:bold; }
+        /* How it was matched: a white pill in the card's own blue. */
+        #DocAiExtractModal .docai-review-found-how { display:inline-block; margin-left:8px; padding:0 8px; border:1px solid #a6d5e8; border-radius:9px; background:#fff; color:#31708f; font-size:11px; font-weight:normal; line-height:16px; white-space:nowrap; vertical-align:middle; }
+        #DocAiExtractModal .docai-review-type-check { margin-right:6px; color:#31708f; font-size:16px; vertical-align:middle; }
         #DocAiExtractModal .docai-review-found-name { margin-top:8px; font-size:13px; font-weight:bold; color:#333; overflow-wrap:anywhere; }
         /* Complete's success message: body size (the theme's .alert is 85%) in Bootstrap's darker success green (#3c763d, 4.9:1 on #dff0d8). */
         #DocAiExtractModal .docai-review-done { color:#3c763d; font-size:13px; padding:12px; }
@@ -142,7 +163,7 @@
            Border + padding are taken back by negative margins, so its text stays where an unchanged field's would be. */
         #DocAiExtractModal .docai-review-changed { flex:1 0 auto; margin:-5px -10px 5px; padding:4px 9px; background:#f0f7fc; border:1px solid #c9e2f0; border-radius:6px; }
         #DocAiExtractModal .docai-review-changed > p { margin-bottom:0; }
-        #DocAiExtractModal .docai-review-changed .label { margin-left:6px; vertical-align:1px; }
+        #DocAiExtractModal .docai-review-passed { margin-left:6px; background:#5bc0de; font-weight:normal; }   /* the containers count's badge, in the label-info blue */
         #DocAiExtractModal .docai-review-label { margin-bottom:4px; }
         /* Equal heights: the fields of one row stretch to the tallest. */
         #DocAiExtractModal .docai-review-row > div, #DocAiExtractModal .docai-review-parties > div { display:flex; flex-direction:column; }

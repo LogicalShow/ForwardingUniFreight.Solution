@@ -75,7 +75,6 @@ BEGIN TRY
         ResultType varchar(32) NULL,
         RequestedShippingLineCode varchar(20) NULL,
         Reprocess bit NOT NULL CONSTRAINT DF_AIDocumentExtractions_Reprocess DEFAULT (0),
-        IsDemo bit NOT NULL CONSTRAINT DF_AIDocumentExtractions_IsDemo DEFAULT (0),
         EntityName varchar(50) NULL,
         EntityID bigint NULL,
         StoredFileName varchar(64) NOT NULL,
@@ -107,19 +106,19 @@ BEGIN TRY
         CONSTRAINT CK_AIDocumentExtractions_ReviewContextJson CHECK (ISJSON(ReviewContextJson) = 1)
     );
 
-    -- Non-unique: separate entities/modes can legitimately share a remote job/run.
+    -- Non-unique: separate entities can legitimately share a remote job/run.
     CREATE INDEX IX_AIDocumentExtractions_RemoteRun
-        ON dbo.AIDocumentExtractions(RemoteJobId, RemoteRunNo, IsDemo)
+        ON dbo.AIDocumentExtractions(RemoteJobId, RemoteRunNo)
         INCLUDE (EntityName, EntityID, SupersededByExtractionID, ExtractionStatus, CreatedAt)
         WHERE RemoteJobId IS NOT NULL AND RemoteRunNo IS NOT NULL;
     CREATE INDEX IX_AIDocumentExtractions_File
-        ON dbo.AIDocumentExtractions(FileSha256, RequestedDocumentTypeCode, IsDemo, EntityID, CreatedAt DESC)
+        ON dbo.AIDocumentExtractions(FileSha256, RequestedDocumentTypeCode, EntityID, CreatedAt DESC)
         INCLUDE (RequestedShippingLineCode, EntityName, ExtractionStatus, RemoteJobId, RemoteRunNo, SupersededByExtractionID, ResultPurgedAt);
     CREATE INDEX IX_AIDocumentExtractions_Due
-        ON dbo.AIDocumentExtractions(IsDemo, ExtractionStatus, NextSubmitAt)
+        ON dbo.AIDocumentExtractions(ExtractionStatus, NextSubmitAt)
         INCLUDE (LastCheckedAt, SubmittedAt);
     CREATE INDEX IX_AIDocumentExtractions_Recent
-        ON dbo.AIDocumentExtractions(IsDemo, CreatedAt DESC, ID DESC);
+        ON dbo.AIDocumentExtractions(CreatedAt DESC, ID DESC);
     CREATE INDEX IX_AIDocumentExtractions_Superseded
         ON dbo.AIDocumentExtractions(SupersededByExtractionID) INCLUDE (ExtractionStatus)
         WHERE SupersededByExtractionID IS NOT NULL;

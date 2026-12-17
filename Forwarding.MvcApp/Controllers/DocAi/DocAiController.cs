@@ -47,7 +47,7 @@ namespace Forwarding.MvcApp.Controllers.DocAi
             usage["support"] = DocAiSettings.SupportContact;
             try
             {
-                usage["recentDocuments"] = AiDocumentsStore.Recent(DocAiSettings.IsDemo);
+                usage["recentDocuments"] = AiDocumentsStore.Recent();
             }
             catch (SqlException)
             {
@@ -214,14 +214,14 @@ namespace Forwarding.MvcApp.Controllers.DocAi
             AiDocumentView doc = FindDocument(pOperationID, pLocalId);
             if (doc == null) return NotFoundReply();
             // Status resolves aliases to their owner. Cancel that same scoped operation row.
-            if (AiDocumentsStore.Cancel(doc.LocalId, EntityName, pOperationID, DocAiSettings.IsDemo))
+            if (AiDocumentsStore.Cancel(doc.LocalId, EntityName, pOperationID))
                 DocAiClient.QueueCancel(doc.LocalId);
             return Reply(HttpStatusCode.OK, Describe(FindDocument(pOperationID, pLocalId)));
         }
 
         private static AiDocumentView FindDocument(long operationId, Guid? requestedId)
         {
-            return AiDocumentsStore.Get(EntityName, operationId, DocumentType, requestedId, DocAiSettings.IsDemo, true);
+            return AiDocumentsStore.Get(EntityName, operationId, DocumentType, requestedId, true);
         }
 
         private static AiDocumentView RefreshIfRunning(AiDocumentView doc, long operationId, Guid? requestedId = null)
@@ -255,7 +255,6 @@ namespace Forwarding.MvcApp.Controllers.DocAi
                 return new
                 {
                     exists = false,
-                    demo = DocAiSettings.IsDemo,
                     remotePolling = DocAiSettings.RemotePolling
                 };
             }
@@ -273,7 +272,6 @@ namespace Forwarding.MvcApp.Controllers.DocAi
             return new
             {
                 exists = true,
-                demo = DocAiSettings.IsDemo,
                 remotePolling = DocAiSettings.RemotePolling,
                 localId = document.LocalId,
                 fileName = document.OriginalFileName,

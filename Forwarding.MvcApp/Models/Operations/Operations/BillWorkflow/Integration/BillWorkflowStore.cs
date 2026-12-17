@@ -16,16 +16,14 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
     public class BillWorkflowStore : IBillWorkflowStore
     {
         private readonly string connectionString;
-        private readonly bool isDemo;
         private readonly IBillExtractionAdapter adapter;
 
-        public BillWorkflowStore(string connectionString, bool isDemo, IBillExtractionAdapter adapter)
+        public BillWorkflowStore(string connectionString, IBillExtractionAdapter adapter)
         {
             if (string.IsNullOrWhiteSpace(connectionString))
                 throw new ArgumentException(BillWorkflowMessages.ConnectionRequired);
             if (adapter == null) throw new ArgumentNullException("adapter");
             this.connectionString = connectionString;
-            this.isDemo = isDemo;
             this.adapter = adapter;
         }
 
@@ -39,7 +37,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow.Integratio
 SELECT d.ID, d.ExtractionStatus, d.BillsStatus, d.ResultType, d.EntityName, d.EntityID
 FROM dbo.AIDocumentExtractions requested
 JOIN dbo.AIDocumentExtractions d ON d.ID = COALESCE(requested.SupersededByExtractionID, requested.ID)
-WHERE requested.ID = @DocumentReviewId AND requested.IsDemo = @IsDemo AND d.IsDemo = @IsDemo;";
+WHERE requested.ID = @DocumentReviewId;";
                 AddDocumentParameters(command, extractionId);
                 connection.Open();
                 using (var reader = command.ExecuteReader())
@@ -71,7 +69,7 @@ WHERE requested.ID = @DocumentReviewId AND requested.IsDemo = @IsDemo AND d.IsDe
                     // Serialize starts for this extraction; confirmed bill rows are never reinitialised.
                     command.CommandText = @"
 SELECT ID FROM dbo.AIDocumentExtractions WITH (UPDLOCK, HOLDLOCK)
-WHERE ID = @DocumentReviewId AND IsDemo = @IsDemo AND ExtractionStatus <> 'Cancelled';";
+WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled';";
                     if (command.ExecuteScalar() == null)
                         throw new DocumentReviewException(DocumentReviewFailure.NotFound,
                             BillWorkflowCodes.DocumentReviewNotFound, BillWorkflowMessages.DocumentReviewNotFound);
@@ -87,7 +85,7 @@ WHERE ID = @DocumentReviewId AND IsDemo = @IsDemo AND ExtractionStatus <> 'Cance
                     command.CommandText = @"
 UPDATE dbo.AIDocumentExtractions
 SET ReviewContextJson = @ContextJson, ReviewOwnerUserID = COALESCE(ReviewOwnerUserID, @UserId)
-WHERE ID = @DocumentReviewId AND IsDemo = @IsDemo AND ExtractionStatus <> 'Cancelled';";
+WHERE ID = @DocumentReviewId AND ExtractionStatus <> 'Cancelled';";
                     command.ExecuteNonQuery();
                     foreach (var bill in bills.Where(item => item.ReviewStatus == BillReviewStatus.NotStarted))
                     {
@@ -139,7 +137,7 @@ b.CompletedBy, b.CompletedAt, b.OperationID AS CreatedOperationID";
                 command.CommandText = "SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
-WHERE d.ID = @DocumentReviewId AND d.IsDemo = @IsDemo
+WHERE d.ID = @DocumentReviewId
 ORDER BY b.BillIndex;";
                 AddDocumentParameters(command, extractionId);
                 var bills = new List<BillReviewState>();
@@ -162,9 +160,8 @@ ORDER BY b.BillIndex;";
                 command.CommandText = "SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
-WHERE b.ID = @BillReviewId AND d.IsDemo = @IsDemo;";
+WHERE b.ID = @BillReviewId;";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = billReviewId;
-                command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
                 connection.Open();
                 using (var reader = command.ExecuteReader())
                     return reader.Read() ? ReadBillReviewState(reader) : null;
@@ -184,12 +181,12 @@ SELECT d.EntityID, d.ReviewContextJson,
        (SELECT COUNT(*) FROM dbo.AIDocumentBills b
         WHERE b.AIDocumentExtractionID = d.ID AND b.ReviewStatus >= 1) AS TotalCount
 FROM dbo.AIDocumentExtractions d
-WHERE d.ID = @DocumentReviewId AND d.IsDemo = @IsDemo;
+WHERE d.ID = @DocumentReviewId;
 
 SELECT " + BillColumns + @"
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
-WHERE d.ID = @DocumentReviewId AND d.IsDemo = @IsDemo AND b.ReviewStatus >= 1
+WHERE d.ID = @DocumentReviewId AND b.ReviewStatus >= 1
 ORDER BY b.BillIndex
 OFFSET @Skip ROWS FETCH NEXT @PageSize ROWS ONLY;";
                 AddDocumentParameters(command, documentReviewId);
@@ -266,8 +263,7 @@ SELECT b.ReferenceResolutionsJson
 FROM dbo.AIDocumentBills b WITH (UPDLOCK)
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
-  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.IsDemo = @IsDemo AND d.ExtractionStatus <> 'Cancelled';";
-                command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
+  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = update.BillReviewId;
                 command.Parameters.Add("@ExpectedVersion", SqlDbType.Int).Value = expectedVersion;
                 var json = command.ExecuteScalar() as string;
@@ -296,8 +292,7 @@ OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
-  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.IsDemo = @IsDemo AND d.ExtractionStatus <> 'Cancelled';";
-                command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
+  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = update.BillReviewId;
                 command.Parameters.Add("@ExpectedVersion", SqlDbType.Int).Value = expectedVersion;
                 command.Parameters.Add("@UserId", SqlDbType.Int).Value = actingUserId;
@@ -320,7 +315,7 @@ WHERE b.ID = @BillReviewId
                 using (var transaction = connection.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
                     var confirmed = UpdateReferenceConfirmation(connection, transaction, confirmation, expectedVersion, actingUserId);
-                    if (!isDemo && confirmation.RememberAlias)
+                    if (confirmation.RememberAlias)
                     {
                         RememberCustomerAliases(connection, transaction, confirmed, actingUserId);
                         RememberPortAliases(connection, transaction, confirmed, actingUserId);
@@ -350,8 +345,7 @@ OUTPUT d.ID AS DocumentReviewId, d.EntityID, d.ReviewContextJson,
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
 WHERE b.ID = @BillReviewId
-  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.IsDemo = @IsDemo AND d.ExtractionStatus <> 'Cancelled';";
-                command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
+  AND b.Version = @ExpectedVersion AND b.ReviewStatus = 1 AND d.ExtractionStatus <> 'Cancelled';";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = confirmation.BillReviewId;
                 command.Parameters.Add("@ExpectedVersion", SqlDbType.Int).Value = expectedVersion;
                 command.Parameters.Add("@UserId", SqlDbType.Int).Value = actingUserId;
@@ -522,7 +516,6 @@ VALUES (@ContainerTypeID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @
         private void AddDocumentParameters(SqlCommand command, Guid documentReviewId)
         {
             command.Parameters.Add("@DocumentReviewId", SqlDbType.UniqueIdentifier).Value = documentReviewId;
-            command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
         }
 
         private static BillContext ReadContext(SqlDataReader reader)
@@ -573,9 +566,8 @@ VALUES (@ContainerTypeID, @Alias, @NormalizedAlias, @AliasHash, @ActingUserID, @
 SELECT b.ID
 FROM dbo.AIDocumentBills b
 JOIN dbo.AIDocumentExtractions d ON d.ID = b.AIDocumentExtractionID
-WHERE b.ID = @BillReviewId AND d.IsDemo = @IsDemo;";
+WHERE b.ID = @BillReviewId;";
                 command.Parameters.Add("@BillReviewId", SqlDbType.UniqueIdentifier).Value = billReviewId;
-                command.Parameters.Add("@IsDemo", SqlDbType.Bit).Value = isDemo;
                 if (command.ExecuteScalar() == null)
                     return new DocumentReviewException(DocumentReviewFailure.NotFound,
                         BillWorkflowCodes.BillReviewNotFound, BillWorkflowMessages.BillReviewNotFound);

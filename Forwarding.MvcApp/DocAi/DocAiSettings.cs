@@ -14,9 +14,6 @@ namespace Forwarding.MvcApp.DocAi
         public static bool Enabled =>
             string.Equals(Value("DocAi:Enabled"), "true", StringComparison.OrdinalIgnoreCase);
 
-        // "Demo": no call leaves the server (see DocAiDemo). Anything else: the real DocAi service.
-        public static bool IsDemo => string.Equals(Value("DocAi:Mode"), "Demo", StringComparison.OrdinalIgnoreCase);
-
         // Only Off disables remote result polling; absent/unknown values preserve production behavior.
         public static bool RemotePolling =>
             !string.Equals(Value("DocAi:RemotePolling"), "Off", StringComparison.OrdinalIgnoreCase);

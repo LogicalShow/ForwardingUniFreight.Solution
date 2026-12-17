@@ -107,21 +107,6 @@ namespace Forwarding.MvcApp.DocAi
                 return clientRequestId.Value;
             }
 
-            if (!reprocess && DocAiSettings.IsDemo)
-            {
-                Guid? existing = AiDocumentsStore.FindSame(
-                    hash,
-                    documentType,
-                    shippingLine,
-                    entityName,
-                    entityId,
-                    DocAiSettings.IsDemo);
-                if (existing.HasValue)
-                {
-                    return existing.Value;
-                }
-            }
-
             Guid localId = clientRequestId ?? Guid.NewGuid();
             string stored = SaveCopy(localId, file, extension); // App_Data\DocAi\{yyyy}\{localId}.{ext}
             // A failed insert leaves an orphan for cleanup. Never delete another concurrent retry's copy.
@@ -136,12 +121,7 @@ namespace Forwarding.MvcApp.DocAi
                 stored,
                 fileName,
                 hash,
-                userId,
-                DocAiSettings.IsDemo);
-            if (DocAiSettings.IsDemo)
-            {
-                DocAiDemo.Remember(localId, fileName);
-            }
+                userId);
 
             return localId;
         }
@@ -167,7 +147,7 @@ namespace Forwarding.MvcApp.DocAi
         // One attempt only. Local cancellation has already committed before this is queued.
         public static void QueueCancel(Guid localId)
         {
-            if (!DocAiSettings.Enabled || DocAiSettings.IsDemo) return;
+            if (!DocAiSettings.Enabled) return;
             try
             {
                 HostingEnvironment.QueueBackgroundWorkItem(async token =>
@@ -180,7 +160,6 @@ namespace Forwarding.MvcApp.DocAi
 
         private static async Task CancelRemote(Guid localId)
         {
-            if (DocAiSettings.IsDemo) return;
             try
             {
                 using (var request = V2Request(HttpMethod.Post, "api/v2/jobs/cancel?requestId=" + localId, true))
@@ -217,7 +196,7 @@ namespace Forwarding.MvcApp.DocAi
             if (!DocAiSettings.Enabled) return;
             for (int i = 0; i < 50 && !Paused; i++)
             {
-                ClaimedRow row = AiDocumentsStore.ClaimNextPendingDue(DocAiSettings.IsDemo);
+                ClaimedRow row = AiDocumentsStore.ClaimNextPendingDue();
                 if (row == null) break;
                 try { dispatch(row); }
                 catch
@@ -248,8 +227,8 @@ namespace Forwarding.MvcApp.DocAi
                 return;
             }
 
-            localId = AiDocumentsStore.ResolveLocalId(localId, DocAiSettings.IsDemo);
-            ClaimedRow row = AiDocumentsStore.ClaimPending(localId, DocAiSettings.IsDemo);
+            localId = AiDocumentsStore.ResolveLocalId(localId);
+            ClaimedRow row = AiDocumentsStore.ClaimPending(localId);
             if (row == null)
             {
                 return;
@@ -272,7 +251,7 @@ namespace Forwarding.MvcApp.DocAi
                 return;
             }
 
-            ClaimedRow row = AiDocumentsStore.Claim(localId, DocAiSettings.IsDemo);
+            ClaimedRow row = AiDocumentsStore.Claim(localId);
             if (row != null)
             {
                 if (row.Status == "Submitted")
@@ -310,7 +289,7 @@ namespace Forwarding.MvcApp.DocAi
             {
                 if (DocAiSettings.Enabled)
                 {
-                    usage = DocAiSettings.IsDemo ? DemoUsage() : FetchUsage(months).GetAwaiter().GetResult();
+                    usage = FetchUsage(months).GetAwaiter().GetResult();
                 }
             }
             catch (Exception)
@@ -388,7 +367,7 @@ namespace Forwarding.MvcApp.DocAi
             Interlocked.Exchange(ref _lastMaintenanceTicks, DateTime.UtcNow.Ticks);
             for (int i = 0; i < 50 && !Paused; i++)
             {
-                ClaimedRow row = AiDocumentsStore.ClaimNextDue(DocAiSettings.IsDemo);
+                ClaimedRow row = AiDocumentsStore.ClaimNextDue();
                 if (row == null)
                 {
                     break;
@@ -435,8 +414,7 @@ namespace Forwarding.MvcApp.DocAi
                 entityName,
                 entityId.Value,
                 documentType,
-                clientRequestId,
-                DocAiSettings.IsDemo);
+                clientRequestId);
             return document != null;
         }
 
@@ -482,7 +460,7 @@ namespace Forwarding.MvcApp.DocAi
             }
 
             bool unavailable;
-            if (!DocAiSettings.IsDemo && !TenantMatches(out unavailable))
+            if (!TenantMatches(out unavailable))
             {
                 if (unavailable)
                     AiDocumentsStore.MarkSendFailed(row, false, true, "NETWORK", "DocAi could not be reached.", null);
@@ -522,12 +500,6 @@ namespace Forwarding.MvcApp.DocAi
                     "DocAi: the local copy can't be read. localId={0} error={1}",
                     row.LocalId,
                     exception.GetType().Name);
-                return;
-            }
-
-            if (DocAiSettings.IsDemo)
-            {
-                DocAiDemo.Send(row);
                 return;
             }
 
@@ -617,7 +589,7 @@ namespace Forwarding.MvcApp.DocAi
                     await CancelRemote(row.LocalId).ConfigureAwait(false);
                     return;
                 }
-                if (AiDocumentsStore.ResolveLocalId(row.LocalId, false) != row.LocalId)
+                if (AiDocumentsStore.ResolveLocalId(row.LocalId) != row.LocalId)
                 {
                     return;
                 }
@@ -627,11 +599,11 @@ namespace Forwarding.MvcApp.DocAi
                 {
                     // MarkSubmitted released the send lease. Acquire a refresh lease as tabs do, including
                     // for a terminal reply with RemotePolling Off. Never bypass the shared five-second gate.
-                    ClaimedRow refresh = AiDocumentsStore.Claim(row.LocalId, false);
+                    ClaimedRow refresh = AiDocumentsStore.Claim(row.LocalId);
                     if (refresh == null)
                     {
                         await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                        refresh = AiDocumentsStore.Claim(row.LocalId, false);
+                        refresh = AiDocumentsStore.Claim(row.LocalId);
                     }
                     if (refresh != null)
                     {
@@ -945,12 +917,6 @@ namespace Forwarding.MvcApp.DocAi
         {
             try
             {
-                if (DocAiSettings.IsDemo)
-                {
-                    DocAiDemo.Refresh(row);
-                    return;
-                }
-
                 if (Paused || !row.RemoteJobId.HasValue || !row.RemoteRunNo.HasValue)
                 {
                     return;
@@ -1001,8 +967,7 @@ namespace Forwarding.MvcApp.DocAi
                         runStatus,
                         body,
                         Json.Str(error, "code"),
-                        Json.Str(error, "message"),
-                        DocAiSettings.IsDemo);
+                        Json.Str(error, "message"));
                 }
             }
             else if (status == 404)
@@ -1015,8 +980,7 @@ namespace Forwarding.MvcApp.DocAi
                     "Failed",
                     body,
                     "JOB_NOT_FOUND",
-                    "DocAi does not know this document.",
-                    DocAiSettings.IsDemo);
+                    "DocAi does not know this document.");
             }
             else if (status == 401 || status == 403)
             {
@@ -1193,16 +1157,6 @@ namespace Forwarding.MvcApp.DocAi
             }
 
             return true;
-        }
-
-        private static Dictionary<string, object> DemoUsage()
-        {
-            return Json.ReadObject(
-                @"{""asOfUtc"":""2026-01-15T12:00:00Z"",""unit"":""document pages"",""quotaMode"":""Prepaid"",""status"":""Ok"",
-                ""granted"":1000,""used"":300,""reserved"":20,""remaining"":680,""warningPercent"":10,""cycleBase"":1000,
-                ""warningAtPages"":100,""lastTopUp"":{""recordedAtUtc"":""2026-01-01T12:00:00Z"",""pages"":1000},
-                ""maxPagesPerJob"":50,""dailyCap"":200,""submittedTodayPages"":12,""chargedTodayPages"":10,""dayBoundary"":""UTC"",
-                ""months"":[{""month"":""2026-01"",""chargedPages"":300,""chargedDocuments"":100}]}");
         }
 
         private static void MaintainInBackground(CancellationToken cancellationToken)

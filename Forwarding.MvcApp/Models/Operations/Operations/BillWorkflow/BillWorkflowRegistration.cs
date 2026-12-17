@@ -71,7 +71,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
                 DocAiResult.ManifestType,
                 new BillContextProvider(connectionString),
                 new BillLookupPolicy(),
-                new BillWorkflowStore(connectionString, DocAiSettings.IsDemo, new BillOfLadingJsonAdapter()),
+                new BillWorkflowStore(connectionString, new BillOfLadingJsonAdapter()),
                 customers,
                 ports,
                 containerTypes,
@@ -87,7 +87,7 @@ namespace Forwarding.MvcApp.Models.Operations.Operations.BillWorkflow
         {
             var connectionString = ConfigurationManager.ConnectionStrings["ConnectionString"].ConnectionString;
             return new BillWriteService(userId, CreateService(userId), CreateBillWritePreparationService(userId),
-                new BillWriteStore(connectionString, DocAiSettings.IsDemo));
+                new BillWriteStore(connectionString));
         }
 
         public static BillWritePreparationService CreateBillWritePreparationService(int userId)
